@@ -416,11 +416,35 @@ type ChatRequest struct {
 	Orchestration string `json:"orchestration,omitempty"`
 }
 
+// EnhancedChannelSelector 是 enhanced/ai 择优路由层的唯一接入点(由 app.go 在启动时注入;
+// 未接入或路由未启用时为 nil/返回 ok=false,行为与接入前完全一致,不影响显式指定的 aiChannelId)。
+// 签名: (当前配置, 任务类型标签) -> (选中的 channel ID, 是否选中)。
+var EnhancedChannelSelector func(cfg *config.Config, taskType string) (string, bool)
+
 func (h *AgentHandler) configForAIChannel(channelID string) (*config.Config, string, error) {
 	if h == nil || h.config == nil {
 		return nil, "", fmt.Errorf("服务器配置未加载")
 	}
-	oa, resolvedID, ok := h.config.ResolveAIChannel(channelID)
+	resolveID := channelID
+	// 仅当调用方没有显式指定通道,或显式要求 "auto"/"auto:<taskType>"(如 "auto:recon")时,
+	// 才交给 enhanced 层择优路由挑选; 其余情况(显式 channelID)完全不受影响。
+	if EnhancedChannelSelector != nil {
+		trimmed := strings.TrimSpace(channelID)
+		lower := strings.ToLower(trimmed)
+		if trimmed == "" || lower == "auto" || strings.HasPrefix(lower, "auto:") {
+			taskType := ""
+			if strings.HasPrefix(lower, "auto:") {
+				taskType = strings.TrimSpace(trimmed[len("auto:"):])
+			}
+			if sel, ok := EnhancedChannelSelector(h.config, taskType); ok && strings.TrimSpace(sel) != "" {
+				resolveID = sel
+			} else {
+				// 择优失败(未配置/未启用/无候选渠道): 回落默认通道, 不把字面量 "auto" 当作通道 ID 去查。
+				resolveID = ""
+			}
+		}
+	}
+	oa, resolvedID, ok := h.config.ResolveAIChannel(resolveID)
 	if !ok {
 		return nil, resolvedID, fmt.Errorf("AI 通道不存在: %s", resolvedID)
 	}

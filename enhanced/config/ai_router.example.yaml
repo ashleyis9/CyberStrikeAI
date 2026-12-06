@@ -1,0 +1,44 @@
+# enhanced AI "择优分配"薄层配置样例。
+#
+# 用法:复制为 enhanced/config/ai_router.yaml(与 tool_risk.yaml / switches.yaml 同目录),
+# 按需改 profiles/task_defaults 后随服务启动一起生效。文件不存在时本层处于"未部署"状态,
+# 等价于完全不介入——所有 aiChannelId 请求都走原有的 ai.default_channel 逻辑。
+#
+# 前提:先在 config.yaml 的 ai.channels 下配好你要用的实际渠道(见
+# enhanced/config/ai_channels.example.yaml 或下方"中转站 key 怎么填"说明)。这里的
+# channel_id 必须和 config.yaml 里 ai.channels 的 key 对应(大小写/下划线会被自动归一化)。
+#
+# 怎么触发择优:客户端把聊天请求的 aiChannelId 字段设为:
+#   - "auto"            不指定任务类型,按默认权重(成本优先)在所有已启用渠道里选
+#   - "auto:recon"      指定任务类型为 recon,优先选 task_tags 含 recon 的渠道
+#   - "auto:exploit" / "auto:report" / "auto:deep_think" / "auto:cheap" 同理
+#   - 其他任意非空、非 "auto"/"auto:*" 的值仍然是"显式指定渠道 ID",完全不受本层影响。
+# 不传 aiChannelId(即留空)等价于 "auto"(未指定任务类型)。
+
+enabled: true
+
+# 各渠道的"画像":成本权重、优先级、适合的任务标签。
+# 未在这里列出的渠道仍可以参与择优(走默认 cost_weight=1.0, priority=0),只是不会因为
+# 任务标签命中而被优先选中。
+profiles:
+  - channel_id: cheap-relay          # 对应 ai.channels.cheap-relay —— 例如你的中转站里最便宜的模型
+    task_tags: [recon, cheap, default]
+    cost_weight: 0.3                 # 越小越便宜,同等条件下优先选它
+    priority: 0
+
+  - channel_id: strong-relay         # 对应 ai.channels.strong-relay —— 中转站里能力更强、更贵的模型
+    task_tags: [exploit, deep_think]
+    cost_weight: 1.0
+    priority: 0
+
+  - channel_id: long-context-relay   # 对应 ai.channels.long-context-relay —— 长上下文模型,适合写报告
+    task_tags: [report]
+    cost_weight: 0.8
+    priority: 0
+
+# 任务类型 -> 强制优先渠道(该渠道必须已配置 key/地址且满足上下文窗口要求才会生效,
+# 否则仍退回按 cost_weight/priority 排序的候选池第一名,不会报错)。
+task_defaults:
+  recon: cheap-relay
+  exploit: strong-relay
+  report: long-context-relay

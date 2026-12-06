@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"cyberstrike-ai/enhanced"
+	"cyberstrike-ai/enhanced/ai"
 	"cyberstrike-ai/enhanced/policy"
 	"cyberstrike-ai/internal/agent"
 	"cyberstrike-ai/internal/agentruntime"
@@ -80,6 +81,7 @@ type App struct {
 	storageHandler     *handler.StorageHandler   // 运行空间占用统计与垃圾清理
 	auditSvc           *audit.Service
 	enhancedCtl        *policy.Controller // enhanced 两开关控制面(档位 + scope)
+	aiRouter           *ai.Router         // enhanced 阶段三: AI 渠道"择优分配"薄层
 }
 
 // New 创建新应用
@@ -180,6 +182,18 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	for _, w := range enhancedWarnings {
 		log.Logger.Warn("enhanced 两开关配置告警", zap.String("warning", w))
 	}
+
+	// 阶段三: enhanced "AI 自动择优分配"薄层。读取 enhanced/config/ai_router.yaml
+	// (不存在则禁用态空配置, 行为与接入前完全一致, 不强制要求部署方配置)。
+	aiRouterCfg, aiRouterFound, err := ai.LoadRouterConfig(enhancedBaseDir)
+	if err != nil {
+		return nil, fmt.Errorf("加载 enhanced AI 择优路由配置: %w", err)
+	}
+	if !aiRouterFound {
+		log.Logger.Info("未找到 enhanced/config/ai_router.yaml, AI 择优路由层保持未部署状态(仅使用 ai.default_channel)")
+	}
+	aiRouter := ai.NewRouter(aiRouterCfg)
+	handler.EnhancedChannelSelector = aiRouter.Select
 
 	// 包住上游 mcpToolAuthorizer: 先跑原 RBAC, 再附加 scope 判定 (单槽, 替换会丢 RBAC)。
 	mcpServer.SetToolAuthorizer(enhancedCtl.WrapAuthorizer(mcpToolAuthorizer(db)))
@@ -561,6 +575,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		storageHandler:     storageHandler,
 		auditSvc:           auditSvc,
 		enhancedCtl:        enhancedCtl,
+		aiRouter:           aiRouter,
 	}
 	// 飞书/钉钉长连接（无需公网），启用时在后台启动；后续前端应用配置时会通过 RestartRobotConnections 重启
 	app.startRobotConnections()
@@ -1086,6 +1101,8 @@ func setupRoutes(
 		protected.PUT("/hitl/config", agentHandler.UpsertHITLConversationConfig)
 		// enhanced 两开关热切接口 (档位 / scope / 状态)
 		app.enhancedCtl.RegisterRoutes(protected)
+		// enhanced 阶段三: AI 择优路由热切接口 (查看/热切渠道画像 + 手动试跑)
+		app.aiRouter.RegisterRoutes(protected, app.config)
 		protected.GET("/hitl/tool-whitelist", agentHandler.GetHITLGlobalToolWhitelist)
 		protected.PUT("/hitl/tool-whitelist", agentHandler.SetHITLGlobalToolWhitelist)
 		protected.POST("/hitl/tool-whitelist", agentHandler.MergeHITLGlobalToolWhitelist)
