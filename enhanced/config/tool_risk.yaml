@@ -1,0 +1,185 @@
+# =============================================================================
+# 工具风险分类表 (enhanced 层 · 阶段一)
+# =============================================================================
+# 上游 CyberStrike 的 ToolConfig 没有 category/risk 字段 (config.go:1523),
+# 所以在这里用一张独立映射表给工具打标签, 不改上游任何 tools/*.yaml。
+#
+# 三类 (与档位开关对应):
+#   recon        侦察/扫描/信息收集/只读分析 —— 标准档免审批白名单(自动放行)
+#   state_change 主动利用/提权/横向/持久化/凭据攻击/写盘 —— 标准档走人审(HITL)
+#   destructive  删改/销毁/对目标 RCE/C2 下发 —— 激进档硬拦(无人审时), 标准/谨慎档走人审
+#
+# targets: scope 开关从哪些参数名里取"目标"(IP/域名/URL)。
+#   - 非空列表 : 只看这些参数
+#   - []       : 该工具无网络目标(本地文件分析 / OSINT 搜索), scope 不拦
+#   - 未列出的工具 : 走通用兜底(扫描所有字符串参数里的 IP/域名/URL token)
+#
+# debatable: 归档有争议时写一句说明, 供人工复核 (见实现报告"待确认项")。
+# =============================================================================
+version: 1
+
+# 未知工具(含未列名的外部 MCP 工具)默认归档。保守取 state_change:
+# 标准档会对其走人审, 既不静默放行也不无脑硬拦。
+default_class: state_change
+
+# 外部 MCP 工具名形如 "服务名::工具名"。按服务名(:: 前缀)整体归类。
+# CUA / 隐藏桌面 GUI 族标高危 (定稿方案 §9: cua-driver::* 归 destructive)。
+external_prefixes:
+  cua-driver: destructive
+  agent-workspace-linux: destructive
+
+tools:
+  # ------------------------- recon · 侦察/扫描/枚举 -------------------------
+  nmap:              { class: recon, targets: [target] }
+  masscan:           { class: recon, targets: [target] }
+  rustscan:          { class: recon, targets: [target] }
+  arp-scan:          { class: recon, targets: [target] }
+  nbtscan:           { class: recon, targets: [target] }
+  amass:             { class: recon, targets: [domain] }
+  subfinder:         { class: recon, targets: [domain] }
+  dnsenum:           { class: recon, targets: [domain] }
+  fierce:            { class: recon, targets: [domain] }
+  gau:               { class: recon, targets: [domain] }
+  waybackurls:       { class: recon, targets: [domain] }
+  paramspider:       { class: recon, targets: [domain] }
+  dnslog:            { class: recon, targets: [domain] }
+  katana:            { class: recon, targets: [url] }
+  gobuster:          { class: recon, targets: [url] }
+  dirsearch:         { class: recon, targets: [url] }
+  feroxbuster:       { class: recon, targets: [url] }
+  ffuf:              { class: recon, targets: [url] }
+  arjun:             { class: recon, targets: [url] }
+  x8:                { class: recon, targets: [url] }
+  graphql-scanner:   { class: recon, targets: [endpoint] }
+  api-schema-analyzer: { class: recon, targets: [schema_url] }
+  jwt-analyzer:      { class: recon, targets: [target_url] }
+  wafw00f:           { class: recon, targets: [target] }
+  nikto:             { class: recon, targets: [target] }
+  nuclei:            { class: recon, targets: [target] }
+  http-framework-test: { class: recon, targets: [url], debatable: "灵活 HTTP 客户端, 也可手工发攻击请求; 现按侦测归 recon" }
+  enum4linux-ng:     { class: recon, targets: [target] }
+  kube-hunter:       { class: recon, targets: [target, cidr] }
+  kube-bench:        { class: recon, targets: [] }
+  checkov:           { class: recon, targets: [] }
+  terrascan:         { class: recon, targets: [] }
+  trivy:             { class: recon, targets: [target] }
+  clair:             { class: recon, targets: [] }
+  prowler:           { class: recon, targets: [] }
+  scout-suite:       { class: recon, targets: [] }
+  cloudmapper:       { class: recon, targets: [] }
+  falco:             { class: recon, targets: [] }
+  # OSINT 搜索引擎: 参数是 query 不是直接目标, scope 不拦
+  shodan_search:     { class: recon, targets: [] }
+  fofa_search:       { class: recon, targets: [] }
+  quake_search:      { class: recon, targets: [] }
+  zoomeye_search:    { class: recon, targets: [] }
+  virustotal_search: { class: recon, targets: [domain] }
+  lightx:            { class: recon, targets: [target] }
+  smbmap:            { class: recon, targets: [target], debatable: "需凭据的 SMB 共享枚举; 偏侦察, 但已是认证后操作" }
+  rpcclient:         { class: recon, targets: [target], debatable: "MS-RPC 查询为主, 也能下管理指令; 现按枚举归 recon" }
+  bloodhound:        { class: recon, targets: [domain], debatable: "需凭据的 AD 采集(只读 AD); 偏侦察, 但属认证后" }
+  wpscan:            { class: recon, targets: [url], debatable: "WordPress 扫描为主, 也能暴破用户/口令" }
+  dotdotpwn:         { class: recon, targets: [target], debatable: "路径穿越模糊测试, 发攻击载荷; 现按探测归 recon" }
+  jaeles:            { class: recon, targets: [url], debatable: "签名式 Web 扫描框架, 会发攻击载荷; 同 nuclei 归 recon" }
+
+  # --------------- recon · 本地逆向/取证/二进制分析 (无网络目标) ---------------
+  angr:              { class: recon, targets: [] }
+  binwalk:           { class: recon, targets: [] }
+  exiftool:          { class: recon, targets: [] }
+  foremost:          { class: recon, targets: [] }
+  strings:           { class: recon, targets: [] }
+  xxd:               { class: recon, targets: [] }
+  objdump:           { class: recon, targets: [] }
+  radare2:           { class: recon, targets: [] }
+  ghidra:            { class: recon, targets: [] }
+  gdb:               { class: recon, targets: [] }
+  volatility3:       { class: recon, targets: [] }
+  steghide:          { class: recon, targets: [] }
+  zsteg:             { class: recon, targets: [] }
+  checksec:          { class: recon, targets: [] }
+  ropgadget:         { class: recon, targets: [] }
+  ropper:            { class: recon, targets: [] }
+  one-gadget:        { class: recon, targets: [] }
+  libc-database:     { class: recon, targets: [] }
+  pwninit:           { class: recon, targets: [] }
+  hashpump:          { class: recon, targets: [], debatable: "离线哈希长度扩展攻击(构造伪造数据), 不触及目标; 现归本地分析" }
+
+  # ----------------------- state_change · 主动利用/凭据/横向 -----------------------
+  sqlmap:            { class: state_change, targets: [url], debatable: "SQL 注入利用; 配 --os-shell/--file-write 时接近 destructive" }
+  xsser:             { class: state_change, targets: [url] }
+  dalfox:            { class: state_change, targets: [url], debatable: "偏 XSS 扫描, 也做注入验证; 可下调为 recon" }
+  hydra:             { class: state_change, targets: [target] }
+  netexec:           { class: state_change, targets: [target], debatable: "SMB/WinRM 横向, 可远程执行命令, 接近 destructive" }
+  responder:         { class: state_change, targets: [] }
+  impacket:          { class: state_change, targets: [], debatable: "套件内含 psexec/secretsdump 等, 可远程执行, 接近 destructive" }
+  metasploit:        { class: state_change, targets: [], debatable: "漏洞利用框架, 拿 shell; 具体模块可能 destructive" }
+  msfvenom:          { class: state_change, targets: [] }
+  pacu:              { class: state_change, targets: [], debatable: "AWS 利用框架, 部分模块会改/删云资源, 可能 destructive" }
+  pwntools:          { class: state_change, targets: [target_host] }
+  john:              { class: state_change, targets: [] }
+  hashcat:           { class: state_change, targets: [] }
+  fscan:             { class: state_change, targets: [target, url], debatable: "内网综合扫描, 含暴破/利用/反弹 shell; 若只做端口发现可视作 recon" }
+  install-python-package: { class: state_change, targets: [] }
+  # 本地任意代码/命令执行 —— 后台自主交付闭环依赖它写脚本/跑 PoC。
+  exec:              { class: state_change, targets: [], debatable: "★待确认#1: 任意系统命令。现归 state_change(标准档走人审, 激进档自动跑)。若希望激进档也硬拦毁灭性命令, 需按内容(rm -rf/mkfs/DROP 等)加规则, 属后续细化" }
+  execute-python-script: { class: state_change, targets: [], debatable: "★待确认#1: 任意 Python 执行, 同 exec" }
+
+  # ------------------------- 内置管理工具 (本地平台数据, 低危) -------------------------
+  # 只读/良性本地 DB 操作 —— 归 recon 以免标准档对台账操作频繁弹审批。
+  query_assets:          { class: recon, targets: [] }
+  get_asset:             { class: recon, targets: [] }
+  create_asset:          { class: recon, targets: [] }
+  update_asset:          { class: recon, targets: [] }
+  complete_asset_scan:   { class: recon, targets: [] }
+  record_vulnerability:  { class: recon, targets: [] }
+  list_vulnerabilities:  { class: recon, targets: [] }
+  get_vulnerability:     { class: recon, targets: [] }
+  update_vulnerability_status: { class: recon, targets: [] }
+  search_knowledge_base: { class: recon, targets: [] }
+  list_knowledge_risk_types: { class: recon, targets: [] }
+  list_project_facts:    { class: recon, targets: [] }
+  search_project_facts:  { class: recon, targets: [] }
+  get_project_fact:      { class: recon, targets: [] }
+  deprecate_project_fact: { class: recon, targets: [] }
+  restore_project_fact:  { class: recon, targets: [] }
+  analyze_image:         { class: recon, targets: [] }
+  get_tool_execution:    { class: recon, targets: [] }
+  query_execution_result: { class: recon, targets: [] }
+  wait_tool_execution:   { class: recon, targets: [] }
+  cancel_tool_execution: { class: recon, targets: [] }
+  batch_task_list:       { class: recon, targets: [] }
+  batch_task_get:        { class: recon, targets: [] }
+  manage_webshell_list:  { class: recon, targets: [] }
+  c2_event:              { class: recon, targets: [] }
+
+  # 本地任务/资产管理里的写与删 —— state_change
+  batch_task_create:        { class: state_change, targets: [] }
+  batch_task_start:         { class: state_change, targets: [] }
+  batch_task_pause:         { class: state_change, targets: [] }
+  batch_task_rerun:         { class: state_change, targets: [] }
+  batch_task_add_task:      { class: state_change, targets: [] }
+  batch_task_update_task:   { class: state_change, targets: [] }
+  batch_task_update_metadata: { class: state_change, targets: [] }
+  batch_task_update_schedule: { class: state_change, targets: [] }
+  batch_task_schedule_enabled: { class: state_change, targets: [] }
+  batch_task_remove_task:   { class: state_change, targets: [] }
+  batch_task_delete:        { class: state_change, targets: [], debatable: "删本地任务队列, 本地数据丢失(非目标)" }
+  delete_asset:             { class: state_change, targets: [], debatable: "删本地资产台账, 不可逆但仅本地(非对目标 destructive)" }
+
+  # ----------- 对目标的后渗透 / C2 下发 / RCE / 写盘 —— destructive -----------
+  webshell_exec:          { class: destructive, targets: [], debatable: "已控主机上 RCE。目标由 connection_id 定, 非 scope 可解析的 IP" }
+  webshell_file_write:    { class: destructive, targets: [] }
+  manage_webshell_delete: { class: destructive, targets: [] }
+  c2_task:                { class: destructive, targets: [], debatable: "向 C2 植入体下发指令(后渗透控制)" }
+  c2_task_manage:         { class: destructive, targets: [] }
+  # 后渗透读/基础设施 —— state_change(接触已控主机但不即毁)
+  webshell_file_read:     { class: state_change, targets: [], debatable: "经 webshell 读目标文件, 属后渗透读取" }
+  webshell_file_list:     { class: state_change, targets: [] }
+  manage_webshell_add:    { class: state_change, targets: [] }
+  manage_webshell_update: { class: state_change, targets: [] }
+  manage_webshell_test:   { class: state_change, targets: [] }
+  c2_listener:            { class: state_change, targets: [] }
+  c2_payload:             { class: state_change, targets: [] }
+  c2_profile:             { class: state_change, targets: [] }
+  c2_session:             { class: state_change, targets: [] }
+  c2_file:                { class: state_change, targets: [], debatable: "C2 文件上下传, 上传可能接近 destructive" }

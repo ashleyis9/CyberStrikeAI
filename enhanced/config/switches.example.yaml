@@ -1,0 +1,22 @@
+# =============================================================================
+# 两开关初始状态 (enhanced 层 · 阶段一)
+# =============================================================================
+# 复制为 enhanced/config/switches.yaml 使用。不存在时默认: 标准档 + scope 关。
+# 运行时可经 HTTP 热切, 无需重启:
+#   PUT /enhanced/gear   {"gear":"aggressive"}
+#   PUT /enhanced/scope  {"enabled":true,"entries":["10.0.1.0/24","*.lab.local"]}
+#   GET /enhanced/status
+# =============================================================================
+
+# 档位: aggressive(激进) | standard(标准) | cautious(谨慎)
+gear: standard
+
+# scope 开关: 开=只打清单内目标, 出界停下问; 关=不设边界(自测穿透)。
+scope:
+  enabled: false
+  # 清单条目可为 CIDR / 单 IP / 域名 / 带 scheme 的 URL。
+  entries:
+    - 10.0.1.0/24
+    - 192.168.56.0/24
+    - "*.lab.local"
+    - scanme.nmap.org

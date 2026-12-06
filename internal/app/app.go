@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"cyberstrike-ai/enhanced"
+	"cyberstrike-ai/enhanced/policy"
 	"cyberstrike-ai/internal/agent"
 	"cyberstrike-ai/internal/agentruntime"
 	"cyberstrike-ai/internal/audit"
@@ -77,6 +79,7 @@ type App struct {
 	c2Handler          *handler.C2Handler        // C2 REST（与 Manager 生命周期同步）
 	storageHandler     *handler.StorageHandler   // 运行空间占用统计与垃圾清理
 	auditSvc           *audit.Service
+	enhancedCtl        *policy.Controller // enhanced 两开关控制面(档位 + scope)
 }
 
 // New 创建新应用
@@ -161,7 +164,25 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 
 	// 创建MCP服务器（带数据库持久化）
 	mcpServer := mcp.NewServerWithStorage(log.Logger, db)
-	mcpServer.SetToolAuthorizer(mcpToolAuthorizer(db))
+
+	// enhanced 两开关控制面 (档位 + scope)。NewControlPlane 会用初始档位的 toolguard
+	// 配置整体覆盖上游默认规则 (含默认 .gov 拦截), 使两开关成为唯一透明控制面。
+	enhancedBaseDir := strings.TrimSpace(configPath)
+	if enhancedBaseDir == "" {
+		enhancedBaseDir = "."
+	} else {
+		enhancedBaseDir = filepath.Dir(enhancedBaseDir)
+	}
+	enhancedCtl, enhancedWarnings, err := enhanced.NewControlPlane(cfg, toolGuard, enhancedBaseDir)
+	if err != nil {
+		return nil, fmt.Errorf("初始化 enhanced 两开关控制面: %w", err)
+	}
+	for _, w := range enhancedWarnings {
+		log.Logger.Warn("enhanced 两开关配置告警", zap.String("warning", w))
+	}
+
+	// 包住上游 mcpToolAuthorizer: 先跑原 RBAC, 再附加 scope 判定 (单槽, 替换会丢 RBAC)。
+	mcpServer.SetToolAuthorizer(enhancedCtl.WrapAuthorizer(mcpToolAuthorizer(db)))
 	mcpServer.SetToolGuard(toolGuard)
 	mcpServer.ConfigureHTTPToolCallTimeoutFromAgentMinutes(cfg.Agent.ToolTimeoutMinutes)
 	mcpServer.ConfigureToolWaitTimeoutSeconds(cfg.Agent.ToolWaitTimeoutSeconds)
@@ -185,7 +206,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 
 	// 创建外部MCP管理器（使用与内部MCP服务器相同的存储）
 	externalMCPMgr := mcp.NewExternalMCPManagerWithStorage(log.Logger, db)
-	externalMCPMgr.SetToolAuthorizer(externalMCPToolAuthorizer())
+	externalMCPMgr.SetToolAuthorizer(enhancedCtl.WrapAuthorizer(externalMCPToolAuthorizer()))
 	externalMCPMgr.SetToolGuard(toolGuard)
 	externalMCPMgr.ConfigureToolWaitTimeoutSeconds(cfg.Agent.ToolWaitTimeoutSeconds)
 	externalMCPMgr.ConfigureToolResultMaxBytes(cfg.MultiAgent.Runtime.ReductionMaxLengthForTruncEffective())
@@ -539,6 +560,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		c2Handler:          c2Handler,
 		storageHandler:     storageHandler,
 		auditSvc:           auditSvc,
+		enhancedCtl:        enhancedCtl,
 	}
 	// 飞书/钉钉长连接（无需公网），启用时在后台启动；后续前端应用配置时会通过 RestartRobotConnections 重启
 	app.startRobotConnections()
@@ -1062,6 +1084,8 @@ func setupRoutes(
 		protected.POST("/hitl/dismiss", agentHandler.DismissHITLInterrupt)
 		protected.GET("/hitl/config/:conversationId", agentHandler.GetHITLConversationConfig)
 		protected.PUT("/hitl/config", agentHandler.UpsertHITLConversationConfig)
+		// enhanced 两开关热切接口 (档位 / scope / 状态)
+		app.enhancedCtl.RegisterRoutes(protected)
 		protected.GET("/hitl/tool-whitelist", agentHandler.GetHITLGlobalToolWhitelist)
 		protected.PUT("/hitl/tool-whitelist", agentHandler.SetHITLGlobalToolWhitelist)
 		protected.POST("/hitl/tool-whitelist", agentHandler.MergeHITLGlobalToolWhitelist)

@@ -79,3 +79,6 @@ Thumbs.db
 desktop.ini
 .idea/
 .vscode/
+
+# built binary
+/server
