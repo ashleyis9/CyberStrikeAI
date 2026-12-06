@@ -51,6 +51,10 @@ type Controller struct {
 	gear         Gear
 	scopeEnabled bool
 	scope        *Scope
+
+	// gearHooks 是档位变更回调(阶段六 item3)。ApplyGear 成功后依次触发, 让 reflector/
+	// sandbox/verifier 等 enhanced 模块自动对齐同一档位预设, 不必各自手动热切。
+	gearHooks []func(Gear)
 }
 
 // NewController 创建控制器并应用初始档位。scopeEntries 为初始 scope 清单。
@@ -86,10 +90,10 @@ func (c *Controller) ApplyGear(g Gear) error {
 	plan := BuildGearPlan(c.table, g)
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	// 1) toolguard 规则 (先校验再原子替换; 失败则保留原策略, 不污染状态)
 	if err := c.guard.Update(plan.ToolGuard); err != nil {
+		c.mu.Unlock()
 		return fmt.Errorf("应用档位 %s 的 toolguard 规则失败: %w", g, err)
 	}
 	// 2) HITL 模式 + 3) 免审批白名单 —— 整表替换 (赋新切片, 读方不会读到撕裂值)。
@@ -99,7 +103,26 @@ func (c *Controller) ApplyGear(g Gear) error {
 	c.cfg.Hitl.ToolWhitelist = wl
 
 	c.gear = g
+	// 复制回调后释放锁再触发, 避免回调里回查控制器造成重入死锁。
+	hooks := make([]func(Gear), len(c.gearHooks))
+	copy(hooks, c.gearHooks)
+	c.mu.Unlock()
+
+	for _, h := range hooks {
+		h(g)
+	}
 	return nil
+}
+
+// OnGearChange 注册一个档位变更回调。ApplyGear 成功应用后(锁已释放)按注册顺序触发。
+// 多次调用可注册多个回调。传 nil 忽略。
+func (c *Controller) OnGearChange(fn func(Gear)) {
+	if fn == nil {
+		return
+	}
+	c.mu.Lock()
+	c.gearHooks = append(c.gearHooks, fn)
+	c.mu.Unlock()
 }
 
 // SetScope 热更新 scope 开关 (开关状态 + 清单)。返回解析告警。

@@ -29,7 +29,22 @@ func (m *Manager) RegisterRoutes(rg gin.IRouter) {
 		ctx.JSON(http.StatusOK, m.DefaultConfig())
 	})
 	rg.GET("/enhanced/reflector/status", func(ctx *gin.Context) {
-		ctx.JSON(http.StatusOK, gin.H{"sessions": m.Snapshots()})
+		ctx.JSON(http.StatusOK, gin.H{"sessions": m.Snapshots(), "autoObserve": m.AutoObserveEnabled()})
+	})
+	// 阶段六 item1: 自动观察主循环工具调用的总开关(默认关, 热切)。
+	rg.GET("/enhanced/reflector/auto_observe", func(ctx *gin.Context) {
+		ctx.JSON(http.StatusOK, gin.H{"enabled": m.AutoObserveEnabled()})
+	})
+	rg.PUT("/enhanced/reflector/auto_observe", func(ctx *gin.Context) {
+		var req struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := ctx.ShouldBindJSON(&req); err != nil {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "请求体需为 {\"enabled\": bool}"})
+			return
+		}
+		m.SetAutoObserve(req.Enabled)
+		ctx.JSON(http.StatusOK, gin.H{"enabled": m.AutoObserveEnabled()})
 	})
 	rg.POST("/enhanced/reflector/observe", func(ctx *gin.Context) {
 		var req struct {

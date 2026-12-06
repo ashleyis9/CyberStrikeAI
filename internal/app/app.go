@@ -215,9 +215,36 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 			logSanitizer.AddLiteral(k)
 		}
 	}
-	// verifier 的 AuditFunc (audit_agent AI 评审) 暂不注入: assert/script 两种标准即可独立工作,
-	// audit 标准在未注入时显式报 ERROR。接项目已有 HITL audit_agent 能力留作后续一行接线。
-	verifierEng := verifier.New(sandboxEnv, nil, logSanitizer)
+	// 阶段六 item2: 给 verifier 注入 audit_agent AI 评审器(复用项目 HITL 审计 LLM 配置)。
+	// 未配置审计 LLM 时, 该 AuditFunc 在调用时返回错误, audit 验收项仍显式报 ERROR(与接入前一致);
+	// assert/script 两种标准不受影响。
+	verifierEng := verifier.New(sandboxEnv, buildVerifierAuditFunc(cfg, log.Logger), logSanitizer)
+
+	// 阶段六 item1: 把 reflector 观察器注入 Agent 主循环的可选钩子。注入本身不改变默认行为——
+	// auto-observe 总开关默认关(除非环境变量 CS2K_REFLECTOR_AUTO_OBSERVE 置真), 关闭时钩子为空操作。
+	reflectorMgr.SetVerdictCallback(func(taskID string, d reflector.Decision) {
+		log.Logger.Warn("reflector 自动观察裁决(仅告警, 不停止主循环, 处置仍由人工/编排侧决定)",
+			zap.String("task", taskID),
+			zap.String("verdict", d.Verdict.String()),
+			zap.String("signal", d.Signal),
+			zap.String("reason", d.Reason),
+		)
+	})
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("CS2K_REFLECTOR_AUTO_OBSERVE"))); v == "1" || v == "true" || v == "yes" || v == "on" {
+		reflectorMgr.SetAutoObserve(true)
+		log.Logger.Info("reflector 自动观察已按环境变量 CS2K_REFLECTOR_AUTO_OBSERVE 开启")
+	}
+	agent.ToolObserver = reflectorMgr.ToolObserver()
+
+	// 阶段六 item3: 档位切换自动联动三模块。reflector 换阈值预设、sandbox 换隔离策略;
+	// verifier 复用同一 *sandbox.Sandbox 指针, 对齐 sandbox 即对齐 verifier 的 script 验收后端。
+	// 初始档位已在上方用 initialGear 直接构造对齐, 此回调负责后续运行时热切。
+	enhancedCtl.OnGearChange(func(g policy.Gear) {
+		gs := string(g)
+		reflectorMgr.SetDefaultConfig(reflector.ConfigForGear(gs))
+		sandboxEnv.SetPolicy(sandbox.PolicyForGear(gs))
+		log.Logger.Info("档位切换已联动 reflector/sandbox 预设", zap.String("gear", gs))
+	})
 
 	// 包住上游 mcpToolAuthorizer: 先跑原 RBAC, 再附加 scope 判定 (单槽, 替换会丢 RBAC)。
 	mcpServer.SetToolAuthorizer(enhancedCtl.WrapAuthorizer(mcpToolAuthorizer(db)))
