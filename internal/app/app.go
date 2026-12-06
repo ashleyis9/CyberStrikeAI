@@ -17,7 +17,11 @@ import (
 
 	"cyberstrike-ai/enhanced"
 	"cyberstrike-ai/enhanced/ai"
+	"cyberstrike-ai/enhanced/logsan"
 	"cyberstrike-ai/enhanced/policy"
+	"cyberstrike-ai/enhanced/reflector"
+	"cyberstrike-ai/enhanced/sandbox"
+	"cyberstrike-ai/enhanced/verifier"
 	"cyberstrike-ai/internal/agent"
 	"cyberstrike-ai/internal/agentruntime"
 	"cyberstrike-ai/internal/audit"
@@ -82,6 +86,9 @@ type App struct {
 	auditSvc           *audit.Service
 	enhancedCtl        *policy.Controller // enhanced 两开关控制面(档位 + scope)
 	aiRouter           *ai.Router         // enhanced 阶段三: AI 渠道"择优分配"薄层
+	reflectorMgr       *reflector.Manager // enhanced 阶段四: 防卡死反思/熔断
+	sandboxEnv         *sandbox.Sandbox   // enhanced 阶段四: 强隔离执行环境
+	verifierEng        *verifier.Verifier // enhanced 阶段四: 交付验收闸门
 }
 
 // New 创建新应用
@@ -194,6 +201,23 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	}
 	aiRouter := ai.NewRouter(aiRouterCfg)
 	handler.EnhancedChannelSelector = aiRouter.Select
+
+	// 阶段四: 防卡死 Reflector + 强隔离 sandbox + 交付验收 verifier + 日志净化 logsan。
+	// 三者都是独立 enhanced 层, 用初始档位的预设构造, 与两开关档位对齐; 不介入主循环,
+	// 仅各自暴露 /enhanced/* 热切/调用接口 (下方 protected 组注册)。
+	initialGear := string(enhancedCtl.Gear())
+	reflectorMgr := reflector.NewManager(reflector.ConfigForGear(initialGear))
+	sandboxEnv := sandbox.New(sandbox.PolicyForGear(initialGear))
+	// logsan 脱敏器: 把配置里的中转站 key 等已知字面量登记进去, 交付报告出口自动脱敏。
+	logSanitizer := logsan.New()
+	for _, ch := range cfg.AI.Channels {
+		if k := strings.TrimSpace(ch.APIKey); k != "" {
+			logSanitizer.AddLiteral(k)
+		}
+	}
+	// verifier 的 AuditFunc (audit_agent AI 评审) 暂不注入: assert/script 两种标准即可独立工作,
+	// audit 标准在未注入时显式报 ERROR。接项目已有 HITL audit_agent 能力留作后续一行接线。
+	verifierEng := verifier.New(sandboxEnv, nil, logSanitizer)
 
 	// 包住上游 mcpToolAuthorizer: 先跑原 RBAC, 再附加 scope 判定 (单槽, 替换会丢 RBAC)。
 	mcpServer.SetToolAuthorizer(enhancedCtl.WrapAuthorizer(mcpToolAuthorizer(db)))
@@ -576,6 +600,9 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		auditSvc:           auditSvc,
 		enhancedCtl:        enhancedCtl,
 		aiRouter:           aiRouter,
+		reflectorMgr:       reflectorMgr,
+		sandboxEnv:         sandboxEnv,
+		verifierEng:        verifierEng,
 	}
 	// 飞书/钉钉长连接（无需公网），启用时在后台启动；后续前端应用配置时会通过 RestartRobotConnections 重启
 	app.startRobotConnections()
@@ -1103,6 +1130,10 @@ func setupRoutes(
 		app.enhancedCtl.RegisterRoutes(protected)
 		// enhanced 阶段三: AI 择优路由热切接口 (查看/热切渠道画像 + 手动试跑)
 		app.aiRouter.RegisterRoutes(protected, app.config)
+		// enhanced 阶段四: 防卡死 / 沙箱 / 交付验收 的运行时接口
+		app.reflectorMgr.RegisterRoutes(protected)
+		app.sandboxEnv.RegisterRoutes(protected)
+		app.verifierEng.RegisterRoutes(protected)
 		protected.GET("/hitl/tool-whitelist", agentHandler.GetHITLGlobalToolWhitelist)
 		protected.PUT("/hitl/tool-whitelist", agentHandler.SetHITLGlobalToolWhitelist)
 		protected.POST("/hitl/tool-whitelist", agentHandler.MergeHITLGlobalToolWhitelist)
