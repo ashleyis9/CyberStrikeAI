@@ -17,3 +17,10 @@
   原生运行时不支持，机制不兼容）；仅 `regression-hunting` 一个技能的正文仍引用上游 `cbh diff` 等
   命令，在本仓库里该命令不存在，技能会据此建议一个当前环境里跑不通的工具，已知限制，见
   `/mnt/project-files/analysis/阶段二实现报告-BugHunter技能接入.md`。
+
+## 二开自建技能 (阶段六)
+
+- `report-submission-gate` —— CS2K 二开自建, 阶段六 item4。把"提交报告前 7 问自检"做成独立标准
+  Agent Skill(与 `triage-validation` 同源, CC BY 4.0), 关键差别是 **第 3 问(范围)直接对齐本平台
+  两开关里的 scope 清单**: scope 开启时以 `GET /enhanced/status` 的 `scopeEntries` 为准, 出界即毙,
+  与运行时 scope 开关用同一份授权事实。
