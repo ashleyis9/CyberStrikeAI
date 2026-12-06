@@ -35,9 +35,15 @@ type ChannelProfile struct {
 	// TaskTags 列出该渠道适合承接的任务类型标签(见上面的 Task* 常量,或自定义值)。
 	TaskTags []string `yaml:"task_tags,omitempty" json:"taskTags,omitempty"`
 	// CostWeight 是相对成本权重,默认 1.0;越小越便宜,择优时同等条件下优先选更便宜的。
+	// 阶段六 item5: 当启用真实用量计费(配置了单价 + 账本已有该渠道用量)时, 会用"实测每次调用
+	// 成本"动态覆盖本字段; 二者都没有时仍用本手填值。
 	CostWeight float64 `yaml:"cost_weight,omitempty" json:"costWeight,omitempty"`
 	// Priority 是同成本下的平局决胜分,越大越优先(例如同样便宜时强制偏好某渠道)。
 	Priority int `yaml:"priority,omitempty" json:"priority,omitempty"`
+	// InputPricePer1K / OutputPricePer1K 是该渠道每 1K token 的单价(货币单位任意, 只要全渠道
+	// 口径一致即可; 阶段六 item5)。配置后, 择优成本 = 单价 × 实测平均每次调用 token 数。
+	InputPricePer1K  float64 `yaml:"input_price_per_1k,omitempty" json:"inputPricePer1k,omitempty"`
+	OutputPricePer1K float64 `yaml:"output_price_per_1k,omitempty" json:"outputPricePer1k,omitempty"`
 }
 
 // RouterConfig 是"择优分配"薄层的全部运行时状态。
@@ -72,6 +78,13 @@ type candidate struct {
 //
 // router.Enabled=false、没有任何已配置渠道、或过滤后候选为空,均返回 ok=false。
 func SelectBestChannel(cfg *config.Config, router RouterConfig, taskType string, requiredContextWindow int) (string, bool) {
+	return SelectBestChannelWithCost(cfg, router, taskType, requiredContextWindow, nil)
+}
+
+// SelectBestChannelWithCost 与 SelectBestChannel 相同, 但多一个可选的动态成本提供者 costOf
+// (阶段六 item5)。当 costOf(id) 返回 ok=true 时, 用它(实测每次调用成本)覆盖该渠道的
+// 手填 cost_weight; 返回 ok=false 的渠道仍用手填值。costOf 为 nil 时行为与 SelectBestChannel 一致。
+func SelectBestChannelWithCost(cfg *config.Config, router RouterConfig, taskType string, requiredContextWindow int, costOf func(channelID string) (float64, bool)) (string, bool) {
 	if cfg == nil || !router.Enabled || len(cfg.AI.Channels) == 0 {
 		return "", false
 	}
@@ -102,6 +115,12 @@ func SelectBestChannel(cfg *config.Config, router RouterConfig, taskType string,
 				cw = profile.CostWeight
 			}
 			pr = profile.Priority
+		}
+		// 阶段六 item5: 有实测成本则用它动态覆盖手填 cost_weight。
+		if costOf != nil {
+			if dyn, ok := costOf(id); ok && dyn > 0 {
+				cw = dyn
+			}
 		}
 		c := candidate{id: id, costWeight: cw, priority: pr}
 		all = append(all, c)

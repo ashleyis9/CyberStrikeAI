@@ -421,7 +421,14 @@ type ChatRequest struct {
 // 签名: (当前配置, 任务类型标签) -> (选中的 channel ID, 是否选中)。
 var EnhancedChannelSelector func(cfg *config.Config, taskType string) (string, bool)
 
-func (h *AgentHandler) configForAIChannel(channelID string) (*config.Config, string, error) {
+// EnhancedChannelSelectorByContent 是阶段六 item5 的"按请求内容自动打任务标签再择优"接入点
+// (由 app.go 注入; 未注入时为 nil, 行为与接入前一致)。仅当调用方用 auto 且未显式给任务类型、
+// 又提供了请求内容时才会用到; 它内部自动分类任务类型后再择优。
+var EnhancedChannelSelectorByContent func(cfg *config.Config, content string) (string, bool)
+
+// configForAIChannel 解析会话级 AI 通道。taskContent 可选: 传入本次请求的自然语言内容, 供
+// enhanced 层在 auto 且未显式指定任务类型时自动分类(阶段六 item5); 不传则沿用旧行为。
+func (h *AgentHandler) configForAIChannel(channelID string, taskContent ...string) (*config.Config, string, error) {
 	if h == nil || h.config == nil {
 		return nil, "", fmt.Errorf("服务器配置未加载")
 	}
@@ -436,7 +443,19 @@ func (h *AgentHandler) configForAIChannel(channelID string) (*config.Config, str
 			if strings.HasPrefix(lower, "auto:") {
 				taskType = strings.TrimSpace(trimmed[len("auto:"):])
 			}
-			if sel, ok := EnhancedChannelSelector(h.config, taskType); ok && strings.TrimSpace(sel) != "" {
+			content := ""
+			if len(taskContent) > 0 {
+				content = strings.TrimSpace(taskContent[0])
+			}
+			var sel string
+			var ok bool
+			// 阶段六 item5: 未显式给任务类型但有请求内容时, 按内容自动分类再择优; 否则走原路径。
+			if taskType == "" && content != "" && EnhancedChannelSelectorByContent != nil {
+				sel, ok = EnhancedChannelSelectorByContent(h.config, content)
+			} else {
+				sel, ok = EnhancedChannelSelector(h.config, taskType)
+			}
+			if ok && strings.TrimSpace(sel) != "" {
 				resolveID = sel
 			} else {
 				// 择优失败(未配置/未启用/无候选渠道): 回落默认通道, 不把字面量 "auto" 当作通道 ID 去查。

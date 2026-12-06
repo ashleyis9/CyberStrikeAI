@@ -201,6 +201,8 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	}
 	aiRouter := ai.NewRouter(aiRouterCfg)
 	handler.EnhancedChannelSelector = aiRouter.Select
+	// 阶段六 item5: 注入"按请求内容自动打任务标签再择优"接入点(未显式指定任务类型时自动分类)。
+	handler.EnhancedChannelSelectorByContent = aiRouter.SelectByContent
 
 	// 阶段四: 防卡死 Reflector + 强隔离 sandbox + 交付验收 verifier + 日志净化 logsan。
 	// 三者都是独立 enhanced 层, 用初始档位的预设构造, 与两开关档位对齐; 不介入主循环,
