@@ -1,0 +1,71 @@
+# =============================================================================
+# CUA / GUI 兜底:外部 MCP 接入样例 (阶段五)
+# =============================================================================
+# 把这些片段合并进你的 config.yaml 的 `external_mcp.servers` 段即可。CyberStrike 原生
+# 支持 stdio / http / sse 外部 MCP (internal/mcp/external_manager.go),工具会自动加
+# "服务名::工具名" 前缀注册进统一工具注册表,主代理或 gui-operator 子代理都能调用。
+#
+# 重要:这里只是配置样例。cua-driver / agent-workspace-linux 是**独立外部进程**,
+# 不随本仓库分发,需要你在"要操作的那台桌面/VM"上自行安装运行 (见部署说明)。
+# 所有 ${VAR} 支持环境变量展开 (config/envexpand.go),敏感值放环境变量、别写进库。
+#
+# 风控:cua-driver::* / agent-workspace-linux::* 在 enhanced/config/tool_risk.yaml 中
+# 已归 destructive(高危)。激进档硬拦、标准/谨慎档走 HITL;scope 开时浏览器导航 URL
+# 按授权清单判定。详见阶段五实现报告与部署说明。
+# =============================================================================
+
+external_mcp:
+  servers:
+    # -------------------------------------------------------------------------
+    # 1) Cua Driver —— 跨平台 GUI 执行驱动 (trycua/cua, MIT 核心)
+    #    操作 driver 所在那一台桌面/VM。stdio 启动: `cua-driver mcp`。
+    #    典型工具: cua-driver::get_window_state / click / type / drag /
+    #              screenshot / navigate ...
+    # -------------------------------------------------------------------------
+    cua-driver:
+      type: stdio
+      command: cua-driver
+      args: ["mcp"]
+      description: "Cua Driver GUI 执行驱动 (图形操作兜底, 高危, 走档位 HITL)"
+      # 权限模式: standard=允许操作所有 app。受控场景可指向守护进程 socket。
+      # 隔离要点: 让这个 driver 跑在"只能网络到授权目标"的专用 VM/沙箱里 ——
+      #           这台 VM 的网络边界就是 scope 开关对 GUI 的物理落点。
+      env:
+        CUA_DRIVER_PERMISSION_MODE: "${CUA_DRIVER_PERMISSION_MODE:-standard}"
+        # 如用共享守护进程 (cua-driver serve --socket) 可在此传 socket 路径:
+        # CUA_DRIVER_SOCKET: "${CUA_DRIVER_SOCKET:-}"
+      timeout: 120
+      terminate_duration: 5
+      external_mcp_enable: true
+      # 可选:把只读动作设为自动批准,减少逐动作审批 (按窗口/会话批准更佳)。
+      # autoApprove: ["cua-driver::get_window_state", "cua-driver::screenshot"]
+
+    # -------------------------------------------------------------------------
+    # 2) agent-workspace-linux —— Linux 隐藏桌面 (Xvfb) 无感后台方案 (MIT)
+    #    自带浏览器、原生 stdio MCP(约 86 工具)。最接近"本机后台不抢鼠标键盘"。
+    #    仅 Linux/X11。Windows/Mac 做无感需独立会话或小 VM (见部署说明)。
+    # -------------------------------------------------------------------------
+    agent-workspace-linux:
+      type: stdio
+      command: agent-workspace-linux
+      args: ["mcp"] # 以实际安装的启动子命令为准
+      description: "Linux 隐藏桌面(Xvfb)GUI 后台, 无感操作 (高危, 走档位 HITL)"
+      env:
+        # 隐藏显示 (由 agent-workspace-linux 自己拉起 Xvfb 时通常无需手配):
+        DISPLAY: "${AWL_DISPLAY:-:99}"
+      timeout: 120
+      terminate_duration: 5
+      external_mcp_enable: true
+
+    # -------------------------------------------------------------------------
+    # 3) (可选) 远程/VM 上的 Cua Driver —— 走 HTTP/SSE 而非本机 stdio
+    #    适合 driver 跑在隔离 VM、CyberStrike 跑在另一台的场景。
+    # -------------------------------------------------------------------------
+    # cua-driver-vm:
+    #   type: http
+    #   url: "${CUA_VM_URL:-http://10.0.90.10:7777/mcp}"
+    #   headers:
+    #     Authorization: "Bearer ${CUA_VM_TOKEN}"
+    #   description: "隔离 VM 上的 Cua Driver (只连授权目标, scope 物理边界)"
+    #   max_retries: 5
+    #   external_mcp_enable: true
