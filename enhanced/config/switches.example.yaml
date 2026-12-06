@@ -6,6 +6,7 @@
 #   PUT /enhanced/gear   {"gear":"aggressive"}
 #   PUT /enhanced/scope  {"enabled":true,"entries":["10.0.1.0/24","*.lab.local"]}
 #   GET /enhanced/status
+#   GET/PUT /enhanced/cua/window_guard   {"rules":[{"windows":["Online Banking"]}]}
 # =============================================================================
 
 # 档位: aggressive(激进) | standard(标准) | cautious(谨慎)
@@ -20,3 +21,27 @@ scope:
     - 192.168.56.0/24
     - "*.lab.local"
     - scanme.nmap.org
+
+# =============================================================================
+# CUA 窗口/应用名持久护栏 (阶段六 item6)
+# =============================================================================
+# 作用: "禁止 CUA 图形操作触碰某些窗口/应用"的 toolguard 规则。关键特性是"随档位存活"——
+# 过去档位切换(标准/谨慎档 emptyGuard、激进档 destructiveGuard)会整体替换 toolguard, 把
+# 这类自加规则冲掉; 现在它们被并进"每一个"档位预设, 切档不再丢失。
+#
+# 语义是 denylist(命中即拦)。toolguard 是正则 Deny 引擎, 无法单条表达"只允许这些窗口"的
+# 白名单(Go RE2 无负向断言); 对"网银/密码管理器/生产控制台"这类敏感窗口, 禁止任何工具触碰
+# 本就是期望行为。像素坐标等无语义动作仍靠隔离 VM + 档位 HITL 兜底(见 docs/phase5-*)。
+#
+# 每条规则:
+#   windows: 窗口/应用名字面量列表(自动正则转义 + 或接, 大小写不敏感)。
+#   pattern: 高级, 直接给正则(可与 windows 同时给, 都会并入)。
+#   name/id/message/enabled 均可选(enabled 省略=true)。
+cua_window_guard: []
+#  - name: 禁止操作网银与密码管理器
+#    windows:
+#      - "Online Banking"
+#      - "1Password"
+#      - "Bitwarden"
+#  - name: 禁止触碰生产控制台(高级正则)
+#    pattern: "(?i)prod(uction)?[- ]?(console|admin)"

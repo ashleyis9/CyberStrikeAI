@@ -55,6 +55,11 @@ type Controller struct {
 	// gearHooks 是档位变更回调(阶段六 item3)。ApplyGear 成功后依次触发, 让 reflector/
 	// sandbox/verifier 等 enhanced 模块自动对齐同一档位预设, 不必各自手动热切。
 	gearHooks []func(Gear)
+
+	// cuaWindowRaw / cuaWindowRules 是"按窗口/应用名"的 CUA 持久护栏(阶段六 item6)。
+	// raw 供展示, rules 是已校验的 toolguard 规则, 被并进每一个档位预设 -> 切档不冲掉。
+	cuaWindowRaw   []CUAWindowGuardRule
+	cuaWindowRules []toolguard.Rule
 }
 
 // NewController 创建控制器并应用初始档位。scopeEntries 为初始 scope 清单。
@@ -91,8 +96,10 @@ func (c *Controller) ApplyGear(g Gear) error {
 
 	c.mu.Lock()
 
-	// 1) toolguard 规则 (先校验再原子替换; 失败则保留原策略, 不污染状态)
-	if err := c.guard.Update(plan.ToolGuard); err != nil {
+	// 1) toolguard 规则 (先校验再原子替换; 失败则保留原策略, 不污染状态)。
+	//    阶段六 item6: 把持久的 CUA 窗口护栏并进本档位预设, 保证切档不冲掉。
+	guardCfg := MergeWindowGuardRules(plan.ToolGuard, c.cuaWindowRules)
+	if err := c.guard.Update(guardCfg); err != nil {
 		c.mu.Unlock()
 		return fmt.Errorf("应用档位 %s 的 toolguard 规则失败: %w", g, err)
 	}
@@ -123,6 +130,39 @@ func (c *Controller) OnGearChange(fn func(Gear)) {
 	c.mu.Lock()
 	c.gearHooks = append(c.gearHooks, fn)
 	c.mu.Unlock()
+}
+
+// SetCUAWindowRules 热更新 CUA 窗口/应用名持久护栏(阶段六 item6)。先编译校验, 成功后
+// 存下并立即以当前档位重新应用(让护栏即时生效), 失败则完全不改动现状。传空清单=清除护栏。
+func (c *Controller) SetCUAWindowRules(raw []CUAWindowGuardRule) error {
+	compiled, err := CompileCUAWindowGuard(raw)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	cur := c.gear
+	c.cuaWindowRaw = raw
+	c.cuaWindowRules = compiled
+	c.mu.Unlock()
+	// 以当前档位重应用, 把新护栏并进 toolguard。失败会回滚存储, 不留下"存了但没生效"的状态。
+	if err := c.ApplyGear(cur); err != nil {
+		c.mu.Lock()
+		c.cuaWindowRaw = nil
+		c.cuaWindowRules = nil
+		c.mu.Unlock()
+		_ = c.ApplyGear(cur)
+		return fmt.Errorf("应用 CUA 窗口护栏失败, 已回滚: %w", err)
+	}
+	return nil
+}
+
+// CUAWindowRules 返回当前 CUA 窗口护栏的原始规则(供展示)。
+func (c *Controller) CUAWindowRules() []CUAWindowGuardRule {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]CUAWindowGuardRule, len(c.cuaWindowRaw))
+	copy(out, c.cuaWindowRaw)
+	return out
 }
 
 // SetScope 热更新 scope 开关 (开关状态 + 清单)。返回解析告警。
@@ -182,6 +222,7 @@ type Status struct {
 	ScopeEntries     []string `json:"scopeEntries"`
 	ReconCount       int      `json:"reconToolCount"`
 	DestructiveCount int      `json:"destructiveToolCount"`
+	CUAWindowRules   int      `json:"cuaWindowGuardRuleCount"` // 阶段六 item6: 持久 CUA 窗口护栏条数
 }
 
 // Status 返回当前两开关状态。
@@ -199,6 +240,7 @@ func (c *Controller) Status() Status {
 		ScopeEntries:     entries,
 		ReconCount:       len(c.table.ToolsByClass(risk.Recon)),
 		DestructiveCount: len(c.table.ToolsByClass(risk.Destructive)),
+		CUAWindowRules:   len(c.cuaWindowRaw),
 	}
 }
 

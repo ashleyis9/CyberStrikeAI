@@ -22,6 +22,8 @@ type switchesFile struct {
 		Enabled bool     `yaml:"enabled"`
 		Entries []string `yaml:"entries"`
 	} `yaml:"scope"`
+	// CUAWindowGuard 是"按窗口/应用名"的 CUA 持久护栏(阶段六 item6)。随档位存活, 切档不冲掉。
+	CUAWindowGuard []policy.CUAWindowGuardRule `yaml:"cua_window_guard"`
 }
 
 // configCandidates 按优先级返回某个 enhanced 配置文件可能的位置:
@@ -63,6 +65,7 @@ func NewControlPlane(cfg *config.Config, guard *toolguard.Manager, baseDir strin
 	initGear := policy.Standard
 	scopeEnabled := false
 	var scopeEntries []string
+	var cuaWindowRules []policy.CUAWindowGuardRule
 	var warnings []string
 	if swPath, ok := firstExisting(configCandidates(baseDir, "switches.yaml")); ok {
 		data, err := os.ReadFile(swPath)
@@ -80,9 +83,20 @@ func NewControlPlane(cfg *config.Config, guard *toolguard.Manager, baseDir strin
 		}
 		scopeEnabled = sw.Scope.Enabled
 		scopeEntries = sw.Scope.Entries
+		cuaWindowRules = sw.CUAWindowGuard
 	}
 
 	ctl, scopeWarnings, err := policy.NewController(table, cfg, guard, initGear, scopeEnabled, scopeEntries)
 	warnings = append(warnings, scopeWarnings...)
-	return ctl, warnings, err
+	if err != nil {
+		return ctl, warnings, err
+	}
+
+	// 阶段六 item6: 应用初始 CUA 窗口护栏。非法配置不致命——告警并跳过, 保持可启动。
+	if len(cuaWindowRules) > 0 {
+		if err := ctl.SetCUAWindowRules(cuaWindowRules); err != nil {
+			warnings = append(warnings, fmt.Sprintf("CUA 窗口护栏配置无效, 已跳过: %v", err))
+		}
+	}
+	return ctl, warnings, nil
 }

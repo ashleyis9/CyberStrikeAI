@@ -190,3 +190,65 @@ func contains(s []string, v string) bool {
 	}
 	return false
 }
+
+// 阶段六 item6: CUA 窗口护栏并进每个档位预设, 切档不被 emptyGuard/destructiveGuard 冲掉。
+func TestCUAWindowGuardSurvivesGearSwitch(t *testing.T) {
+	cfg := &config.Config{}
+	tab := gearTable(t)
+	guard, err := toolguard.NewManager(toolguard.Config{Enabled: false, Rules: []toolguard.Rule{}})
+	if err != nil {
+		t.Fatalf("guard: %v", err)
+	}
+	ctl, _, err := NewController(tab, cfg, guard, Standard, false, nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+
+	tru := true
+	if err := ctl.SetCUAWindowRules([]CUAWindowGuardRule{
+		{Name: "禁网银", Windows: []string{"Online Banking"}, Enabled: &tru},
+	}); err != nil {
+		t.Fatalf("SetCUAWindowRules: %v", err)
+	}
+
+	// 一次模拟 CUA 点击"Online Banking"窗口的调用参数。
+	args := map[string]interface{}{"action": "click", "window": "Online Banking Portal"}
+
+	for _, g := range []Gear{Standard, Cautious, Aggressive, Standard} {
+		if err := ctl.ApplyGear(g); err != nil {
+			t.Fatalf("ApplyGear %s: %v", g, err)
+		}
+		if m := guard.Check("cua-driver::click", args); m == nil {
+			t.Fatalf("档位 %s: CUA 窗口护栏被冲掉了, 期望拦截 Online Banking", g)
+		}
+	}
+
+	// 清空护栏后不再拦。
+	if err := ctl.SetCUAWindowRules(nil); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if m := guard.Check("cua-driver::click", args); m != nil {
+		t.Fatalf("清空后仍拦截: %v", m)
+	}
+	if ctl.Status().CUAWindowRules != 0 {
+		t.Errorf("清空后计数非 0: %d", ctl.Status().CUAWindowRules)
+	}
+}
+
+// 阶段六 item3: OnGearChange 回调在 ApplyGear 成功后触发, 带正确档位。
+func TestOnGearChangeCallback(t *testing.T) {
+	cfg := &config.Config{}
+	ctl := newTestController(t, cfg)
+	var got []Gear
+	ctl.OnGearChange(func(g Gear) { got = append(got, g) })
+
+	if err := ctl.ApplyGear(Aggressive); err != nil {
+		t.Fatalf("ApplyGear: %v", err)
+	}
+	if err := ctl.ApplyGear(Cautious); err != nil {
+		t.Fatalf("ApplyGear: %v", err)
+	}
+	if len(got) != 2 || got[0] != Aggressive || got[1] != Cautious {
+		t.Fatalf("回调序列 = %v, 期望 [aggressive cautious]", got)
+	}
+}

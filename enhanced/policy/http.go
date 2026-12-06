@@ -15,6 +15,9 @@ func (c *Controller) RegisterRoutes(rg gin.IRouter) {
 	rg.GET("/enhanced/status", c.handleStatus)
 	rg.PUT("/enhanced/gear", c.handleSetGear)
 	rg.PUT("/enhanced/scope", c.handleSetScope)
+	// 阶段六 item6: CUA 窗口/应用名持久护栏 (随档位存活)。
+	rg.GET("/enhanced/cua/window_guard", c.handleGetCUAWindowGuard)
+	rg.PUT("/enhanced/cua/window_guard", c.handleSetCUAWindowGuard)
 }
 
 func (c *Controller) handleStatus(ctx *gin.Context) {
@@ -39,6 +42,25 @@ func (c *Controller) handleSetGear(ctx *gin.Context) {
 		return
 	}
 	ctx.JSON(http.StatusOK, c.Status())
+}
+
+func (c *Controller) handleGetCUAWindowGuard(ctx *gin.Context) {
+	ctx.JSON(http.StatusOK, gin.H{"rules": c.CUAWindowRules()})
+}
+
+func (c *Controller) handleSetCUAWindowGuard(ctx *gin.Context) {
+	var req struct {
+		Rules []CUAWindowGuardRule `json:"rules"`
+	}
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "请求体需为 {\"rules\":[{\"windows\":[\"...\"],\"pattern\":\"...\",\"name\":\"...\"}]}"})
+		return
+	}
+	if err := c.SetCUAWindowRules(req.Rules); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	ctx.JSON(http.StatusOK, gin.H{"rules": c.CUAWindowRules(), "status": c.Status()})
 }
 
 func (c *Controller) handleSetScope(ctx *gin.Context) {
