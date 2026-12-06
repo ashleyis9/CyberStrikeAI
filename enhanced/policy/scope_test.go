@@ -9,6 +9,10 @@ import (
 const riskYAML = `
 version: 1
 default_class: state_change
+external_prefixes:
+  cua-driver: destructive
+gui_prefixes:
+  - cua-driver
 tools:
   nmap: { class: recon, targets: [target] }
   sqlmap: { class: state_change, targets: [url] }
@@ -100,5 +104,46 @@ func TestMultiTargetCommaSeparated(t *testing.T) {
 	got := extractTargets(tab, "nmap", map[string]interface{}{"target": "10.0.1.1, 10.0.1.2 10.0.1.3"})
 	if len(got) != 3 {
 		t.Errorf("expected 3 targets, got %v", got)
+	}
+}
+
+func TestExtractTargetsGUIOnlyURL(t *testing.T) {
+	tab := table(t)
+	// 浏览器导航动作: 只从 url 参数抽 host
+	got := extractTargets(tab, "cua-driver::navigate", map[string]interface{}{
+		"url": "https://admin.lab.local/panel",
+	})
+	if len(got) != 1 || got[0] != "admin.lab.local" {
+		t.Errorf("GUI navigate targets = %v, want [admin.lab.local]", got)
+	}
+}
+
+func TestExtractTargetsGUIIgnoresWindowNoise(t *testing.T) {
+	tab := table(t)
+	// 元素级/坐标动作: 窗口标题/app 名里即使有 host 模样串也不抽取 (避免误拦),
+	// 这类动作靠隔离 VM + 档位 HITL 兜底, scope 不在此拦。
+	got := extractTargets(tab, "cua-driver::click", map[string]interface{}{
+		"window":  "example.com - Mozilla Firefox",
+		"element": "Login button",
+		"x":       100, "y": 200,
+	})
+	if len(got) != 0 {
+		t.Errorf("GUI click should extract no targets from window noise, got %v", got)
+	}
+}
+
+func TestExtractTargetsGUIURLInScope(t *testing.T) {
+	tab := table(t)
+	s, _ := ParseScope([]string{"*.lab.local"})
+	// 授权内 URL 放行
+	for _, tgt := range extractTargets(tab, "cua-driver::navigate", map[string]interface{}{"url": "http://box.lab.local/"}) {
+		if !s.Contains(tgt) {
+			t.Errorf("in-scope GUI url target %q wrongly rejected", tgt)
+		}
+	}
+	// 出界 URL 被抽出(供上层 Contains 判定拦截)
+	out := extractTargets(tab, "cua-driver::navigate", map[string]interface{}{"url": "https://evil.example.com/x"})
+	if len(out) != 1 || s.Contains(out[0]) {
+		t.Errorf("out-of-scope GUI url should be extracted and rejected, got %v", out)
 	}
 }

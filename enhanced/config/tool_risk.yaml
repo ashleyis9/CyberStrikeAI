@@ -28,6 +28,25 @@ external_prefixes:
   cua-driver: destructive
   agent-workspace-linux: destructive
 
+# gui_prefixes: 图形/桌面操作类外部 MCP 的服务名前缀 (阶段五 · CUA 兜底)。
+# 这类工具动作目标是窗口/应用/像素坐标而非 IP/域名, 所以 scope 取目标走专门分支
+# (policy/scope.go extractGUI 分支): 只对浏览器导航的 url 参数判定域名/IP, 其余
+# 窗口/坐标动作无语义目标, 交由"专用隔离 VM(scope 物理边界)+ 档位 HITL"兜底。
+# 不写进这里的外部 MCP 仍走通用兜底(扫全部字符串参数)。
+gui_prefixes:
+  - cua-driver
+  - agent-workspace-linux
+
+# gui_url_params: GUI 工具里"真的承载网络目标"的参数名 (浏览器导航动作)。
+# 留空则用内置默认 [url, href, address, link, location, uri]。
+gui_url_params:
+  - url
+  - href
+  - address
+  - link
+  - location
+  - uri
+
 tools:
   # ------------------------- recon · 侦察/扫描/枚举 -------------------------
   nmap:              { class: recon, targets: [target] }

@@ -54,6 +54,18 @@ type file struct {
 	DefaultClass     Class            `yaml:"default_class"`
 	ExternalPrefixes map[string]Class `yaml:"external_prefixes"`
 	Tools            map[string]entry `yaml:"tools"`
+
+	// GUIPrefixes 是"图形/桌面操作"类外部 MCP 的服务名前缀 (如 cua-driver、
+	// agent-workspace-linux)。这类工具的动作目标是窗口/应用/像素坐标, 而非 IP/域名,
+	// 所以 scope 取目标要走专门分支 (见 policy/scope.go extractGUITargets), 不能套用
+	// 命令行那套"扫参数里的 IP/域名"的兜底 —— 否则窗口标题里偶然出现的 "example.com"
+	// 会被误当成网络目标拦掉。留空则退化为普通外部 MCP (走通用兜底)。
+	GUIPrefixes []string `yaml:"gui_prefixes"`
+
+	// GUIURLParams 是 GUI 工具里"真的承载网络目标"的参数名 (浏览器导航的 url/href 等)。
+	// scope 对 GUI 工具只从这些参数抽 host 做域名判定; 其余窗口/坐标动作抽不到语义目标,
+	// 交给环境隔离(专用 VM) + 档位 HITL 兜底 (定稿方案 §9 的分层覆盖)。留空用内置默认。
+	GUIURLParams []string `yaml:"gui_url_params"`
 }
 
 // Table 是编译好的、可并发只读查询的风险表快照。
@@ -61,7 +73,13 @@ type Table struct {
 	defaultClass     Class
 	externalPrefixes map[string]Class
 	tools            map[string]entry // key 一律小写
+	guiPrefixes      map[string]struct{}
+	guiURLParams     []string
 }
+
+// defaultGUIURLParams 是 GUI 工具承载网络目标的常见参数名 (未在表里配置时使用)。
+// 覆盖 Cua Driver / agent-workspace-linux 的浏览器导航动作参数。
+var defaultGUIURLParams = []string{"url", "href", "address", "link", "location", "uri"}
 
 // ExternalSeparator 是外部 MCP 工具名的"服务名::工具名"分隔符 (external_manager.go)。
 const ExternalSeparator = "::"
@@ -91,12 +109,32 @@ func Parse(data []byte) (*Table, error) {
 		defaultClass:     f.DefaultClass,
 		externalPrefixes: make(map[string]Class, len(f.ExternalPrefixes)),
 		tools:            make(map[string]entry, len(f.Tools)),
+		guiPrefixes:      make(map[string]struct{}, len(f.GUIPrefixes)),
 	}
 	for prefix, cls := range f.ExternalPrefixes {
 		if !cls.Valid() {
 			return nil, fmt.Errorf("external_prefixes[%s] 类别非法: %q", prefix, cls)
 		}
 		t.externalPrefixes[strings.ToLower(strings.TrimSpace(prefix))] = cls
+	}
+	for _, p := range f.GUIPrefixes {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			t.guiPrefixes[p] = struct{}{}
+		}
+	}
+	// GUI URL 参数名: 配置为准, 缺省用内置默认; 统一小写去空白。
+	src := f.GUIURLParams
+	if len(src) == 0 {
+		src = defaultGUIURLParams
+	}
+	seen := map[string]struct{}{}
+	for _, p := range src {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			if _, ok := seen[p]; !ok {
+				seen[p] = struct{}{}
+				t.guiURLParams = append(t.guiURLParams, p)
+			}
+		}
 	}
 	for name, e := range f.Tools {
 		if !e.Class.Valid() {
@@ -201,3 +239,34 @@ func (t *Table) Len() int { return len(t.tools) }
 
 // DefaultClass 返回未列名工具的兜底类别。
 func (t *Table) DefaultClass() Class { return t.defaultClass }
+
+// IsGUITool 判断一个工具是否属于图形/桌面操作类外部 MCP (按 gui_prefixes 服务名前缀)。
+// scope 取目标时据此走 GUI 专门分支, 而非命令行那套 IP/域名兜底。
+func (t *Table) IsGUITool(toolName string) bool {
+	if len(t.guiPrefixes) == 0 {
+		return false
+	}
+	svc := serviceOf(normalize(toolName))
+	if svc == "" {
+		return false
+	}
+	_, ok := t.guiPrefixes[svc]
+	return ok
+}
+
+// GUIURLParams 返回 GUI 工具里承载网络目标 (URL/host) 的参数名, 已小写去重。
+func (t *Table) GUIURLParams() []string {
+	out := make([]string, len(t.guiURLParams))
+	copy(out, t.guiURLParams)
+	return out
+}
+
+// GUIPrefixes 返回所有图形操作类服务名前缀, 已排序。供报告/诊断列出。
+func (t *Table) GUIPrefixes() []string {
+	out := make([]string, 0, len(t.guiPrefixes))
+	for p := range t.guiPrefixes {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}

@@ -118,10 +118,11 @@ func (s *Scope) Contains(target string) bool {
 // extractTargets 从工具调用参数里抽出需要做 scope 判定的目标主机列表。
 //   - 工具在风险表里列了 targets 参数 → 只看这些参数
 //   - 列了但为空 → 该工具无网络目标, 返回空 (scope 不拦)
-//   - 未列出的工具(含外部 MCP) → 通用兜底: 扫描全部字符串参数里的 IP/域名/URL
+//   - GUI/CUA 工具(gui_prefixes 命中) → 只从 url 类参数抽 host (见下方分支)
+//   - 其余未列出的工具(含普通外部 MCP) → 通用兜底: 扫描全部字符串参数里的 IP/域名/URL
 //
-// 返回去重后的目标主机串。CUA 扩展点: 未来可在这里加一条"按端点/窗口名取目标"的
-// 分支 (定稿方案 §9), 供 cua-driver::* 这类无 IP 的图形操作使用。
+// 返回去重后的目标主机串。CUA 分支 (定稿方案 §9) 已实现: cua-driver::* 这类图形操作
+// 只对浏览器导航的 url 参数做域名/IP 判定, 窗口/坐标动作无语义目标, 靠隔离+HITL 兜底。
 func extractTargets(table *risk.Table, toolName string, args map[string]interface{}) []string {
 	seen := map[string]struct{}{}
 	var out []string
@@ -143,6 +144,21 @@ func extractTargets(table *risk.Table, toolName string, args map[string]interfac
 			return nil // 显式声明无网络目标
 		}
 		for _, p := range params {
+			for _, tok := range hostTokens(args[p]) {
+				add(tok)
+			}
+		}
+		return out
+	}
+
+	// CUA / 图形操作类外部 MCP (cua-driver::* 等, 见 tool_risk.yaml gui_prefixes):
+	// 动作目标是窗口/应用/像素坐标, 不是 IP/域名。只有浏览器导航类动作的 url 参数
+	// 承载真正的网络目标 —— 只从这些参数抽 host 做域名/IP 判定, 其余 GUI 动作
+	// (点击/输入/坐标) 抽不到语义目标, 交给环境隔离(专用 VM)+档位 HITL 兜底
+	// (定稿方案 §9 分层覆盖)。绝不套用下面的"扫全部字符串参数"兜底, 否则窗口标题
+	// 里偶然的 "example.com" 会被误当成网络目标。
+	if table.IsGUITool(toolName) {
+		for _, p := range table.GUIURLParams() {
 			for _, tok := range hostTokens(args[p]) {
 				add(tok)
 			}
