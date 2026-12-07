@@ -128,3 +128,21 @@ cs2k-runner node --config node.yaml
 | macOS | Docker Desktop | 同上 |
 
 节点程序本身 Go 跨平台编译；建议靶场机先跑通。
+
+---
+
+## 出口代理（切片 3）
+
+在节点 `node.yaml` 的 `egress:` 段配置工具出站出口（见 `exec_runner.example.yaml`）：
+
+- `direct`（默认）：走节点本地 IP。
+- `fixed`：固定代理（`http(s)://` 或 `socks5://`，可带账号密码）。
+- `rotating`：轮询换 IP。两种：`gateway`（轮询网关，每连接自动换）或 `refresh_url`（"提取URL型"，访问刷新 URL 取新代理）。被封（超时骤增/403/429/封禁特征/连接重置）会自动换 IP 重试 `max_retries` 次。
+- `tor`：本地 Tor（SOCKS5 + 控制端口 `SIGNAL NEWNYM` 换电路）。节点上需自己跑 Tor。
+
+**实现方式**：代理以 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 环境变量注入工具子进程。出口在**节点侧**（目标流量从节点发出），每个节点各自带自己的出口设置，上报的出口摘要会显示在「执行设备」下拉里。
+
+**硬限制（务必知道）**：
+- 代理只覆盖**应用层/connect 类**流量（HTTP、TCP connect 扫描、多数 recon 工具）。
+- `nmap -sS` 等**原始 SYN / 底层包扫描穿不过 SOCKS/HTTP 代理**，要改这类扫描的出口 IP，只能让**节点整机挂 VPN**。
+- Tor 慢、很多目标封 Tor 出口、只走 TCP、共享出口 opsec 差，**只当兜底**。

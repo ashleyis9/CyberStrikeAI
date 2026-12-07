@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"cyberstrike-ai/enhanced/execnode/egress"
 	"cyberstrike-ai/enhanced/execnode/node"
 	"cyberstrike-ai/enhanced/execnode/toolspec"
 	"cyberstrike-ai/enhanced/execnode/tunnel"
@@ -46,10 +47,20 @@ func cmdNode(argv []string) error {
 	}
 	sb := sandbox.New(pol)
 
+	// 出口管理器 (切片3): 配了非 direct 模式才构造。
+	var egressMgr *egress.Manager
+	if cfg.Egress.Mode != "" && cfg.Egress.Mode != egress.ModeDirect {
+		egressMgr, err = egress.New(cfg.Egress)
+		if err != nil {
+			return err
+		}
+	}
+
 	n, err := node.New(node.Options{
 		Name:           cfg.Name,
 		Manifest:       manifest,
 		Sandbox:        sb,
+		Egress:         egressMgr,
 		DefaultTimeout: cfg.defaultTimeout(),
 	})
 	if err != nil {

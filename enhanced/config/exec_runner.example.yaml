@@ -27,3 +27,31 @@ sandbox:
   allow_process_fallback: true   # Docker 不可用时回退进程后端
   default_image: ""              # Docker 默认镜像 (空=沙箱默认; 建议用预装工具集镜像, 见切片4)
   default_timeout_seconds: 300   # 工具默认墙钟超时
+
+# ---- 出口代理 (切片3) ----
+# 工具出站走哪个出口。省略/direct = 直连(节点本地 IP)。
+# 硬限制: 代理只罩应用层/connect 类流量(HTTP、TCP connect 扫描等);
+#   nmap -sS 等原始 SYN/底层包扫描穿不过代理, 只能靠节点整机挂 VPN 改出口 IP。
+egress:
+  mode: "direct"   # direct | fixed | rotating | tor
+  # mode: fixed 时:
+  # mode: "fixed"
+  # fixed: "socks5://user:pass@127.0.0.1:1080"   # 或 http://host:port
+  #
+  # mode: rotating 时(二选一):
+  # mode: "rotating"
+  # rotating:
+  #   gateway: "http://rotate.example.com:8000"  # 轮询网关(每连接自动换 IP)
+  #   # 或"提取URL型":访问刷新 URL 换新 IP
+  #   refresh_url: "http://api.proxyvendor.com/get?token=XXX"
+  #   refresh_format: "line"   # line(ip:port 或整行URL, 默认) | json
+  #   json_field: "data.proxy" # refresh_format=json 时取哪个字段
+  #   scheme: "http"           # 提取结果是裸 ip:port 时包成的 scheme
+  # max_retries: 2             # 被封(超时骤增/403/封禁特征/连接重置)自动换 IP 重试次数
+  #
+  # mode: tor 时(本地需跑 Tor):
+  # mode: "tor"
+  # tor:
+  #   socks: "127.0.0.1:9050"
+  #   control_addr: "127.0.0.1:9051"
+  #   control_password: "你的torrc明文口令"  # 对应 torrc 的 HashedControlPassword; 空=无认证

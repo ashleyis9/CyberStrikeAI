@@ -5,6 +5,8 @@ import (
 	"os"
 	"time"
 
+	"cyberstrike-ai/enhanced/execnode/egress"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -35,6 +37,9 @@ type RunnerConfig struct {
 		// DefaultTimeoutSeconds 工具默认超时秒(默认 300)。
 		DefaultTimeoutSeconds int `yaml:"default_timeout_seconds,omitempty"`
 	} `yaml:"sandbox"`
+
+	// Egress 出口配置 (切片3): direct/fixed/rotating/tor。省略=直连。
+	Egress egress.Config `yaml:"egress,omitempty"`
 }
 
 func loadRunnerConfig(path string) (*RunnerConfig, error) {

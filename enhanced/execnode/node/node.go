@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"cyberstrike-ai/enhanced/execnode/egress"
 	"cyberstrike-ai/enhanced/execnode/toolspec"
 	"cyberstrike-ai/enhanced/execnode/tunnel"
 	"cyberstrike-ai/enhanced/sandbox"
@@ -31,8 +32,8 @@ type Options struct {
 	Manifest *toolspec.Manifest
 	// Sandbox 执行后端(阶段四沙箱)。
 	Sandbox *sandbox.Sandbox
-	// EgressSummary 出口模式摘要(切片3填充, 当前为空=direct)。
-	EgressSummary string
+	// Egress 出口管理器(切片3; nil=直连)。
+	Egress *egress.Manager
 	// DefaultTimeout 工具默认超时(清单未指定时)。
 	DefaultTimeout time.Duration
 	// Version runner 版本。
@@ -77,6 +78,10 @@ func (n *Node) Hello() tunnel.Hello {
 		v = serverVersion
 	}
 	host, _ := osHostname()
+	egressSummary := "direct"
+	if n.opts.Egress != nil {
+		egressSummary = n.opts.Egress.Summary()
+	}
 	return tunnel.Hello{
 		Name:     n.opts.Name,
 		OS:       runtime.GOOS,
@@ -84,7 +89,7 @@ func (n *Node) Hello() tunnel.Hello {
 		Hostname: host,
 		Version:  v,
 		Tools:    n.opts.Manifest.ToolNames(),
-		Egress:   n.opts.EgressSummary,
+		Egress:   egressSummary,
 	}
 }
 
@@ -117,11 +122,42 @@ func (n *Node) makeHandler(t toolspec.Tool) mcp.ToolHandler {
 			Network: t.NetworkEnabled(),
 			Image:   t.Image,
 		}
-		res, runErr := n.opts.Sandbox.Run(ctx, spec)
+		res, runErr := n.runWithEgress(ctx, spec)
 		if runErr != nil {
 			return errResult(fmt.Sprintf("沙箱执行失败: %v", runErr)), nil
 		}
 		return toolResult(t.Name, spec, res), nil
+	}
+}
+
+// runWithEgress 注入出口代理环境变量执行; 被封(rotating/tor)时自动换 IP 重试。
+func (n *Node) runWithEgress(ctx context.Context, spec sandbox.Spec) (sandbox.Result, error) {
+	maxRetry := 0
+	if n.opts.Egress != nil {
+		maxRetry = n.opts.Egress.MaxRetries()
+	}
+	var last sandbox.Result
+	for attempt := 0; ; attempt++ {
+		s := spec
+		if n.opts.Egress != nil {
+			env := append([]string(nil), spec.Env...)
+			s.Env = append(env, n.opts.Egress.EnvFor()...)
+		}
+		res, err := n.opts.Sandbox.Run(ctx, s)
+		if err != nil {
+			return res, err
+		}
+		last = res
+		if n.opts.Egress == nil || attempt >= maxRetry {
+			return res, nil
+		}
+		if sig := egress.DetectBan(res.TimedOut, res.ExitCode, res.Stdout, res.Stderr); !sig.Banned {
+			return res, nil
+		}
+		// 疑似被封: 换 IP 后重试; 换不了就返回当前结果。
+		if err := n.opts.Egress.Rotate(ctx); err != nil {
+			return last, nil
+		}
 	}
 }
 
