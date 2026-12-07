@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"cyberstrike-ai/enhanced/execnode/egress"
+	"cyberstrike-ai/enhanced/execnode/provision"
 	"cyberstrike-ai/enhanced/execnode/node"
 	"cyberstrike-ai/enhanced/execnode/toolspec"
 	"cyberstrike-ai/enhanced/execnode/tunnel"
@@ -56,15 +57,24 @@ func cmdNode(argv []string) error {
 		}
 	}
 
+	// 缺工具自动安装 (切片4): 默认关闭; 启用则启动时 preflight。
+	prov := provision.New(cfg.Provision, nil)
+
 	n, err := node.New(node.Options{
 		Name:           cfg.Name,
 		Manifest:       manifest,
 		Sandbox:        sb,
 		Egress:         egressMgr,
+		Provisioner:    prov,
 		DefaultTimeout: cfg.defaultTimeout(),
 	})
 	if err != nil {
 		return err
+	}
+	if prov.Enabled() {
+		for _, line := range prov.Preflight(context.Background(), manifest) {
+			log.Printf("preflight %s", line)
+		}
 	}
 
 	var logOut io.Writer

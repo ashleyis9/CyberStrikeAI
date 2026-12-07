@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"cyberstrike-ai/enhanced/execnode/egress"
+	"cyberstrike-ai/enhanced/execnode/provision"
 	"cyberstrike-ai/enhanced/execnode/toolspec"
 	"cyberstrike-ai/enhanced/execnode/tunnel"
 	"cyberstrike-ai/enhanced/sandbox"
@@ -34,6 +35,8 @@ type Options struct {
 	Sandbox *sandbox.Sandbox
 	// Egress 出口管理器(切片3; nil=直连)。
 	Egress *egress.Manager
+	// Provisioner 缺工具自动安装(切片4; nil=不安装, 缺工具直接报错)。
+	Provisioner *provision.Provisioner
 	// DefaultTimeout 工具默认超时(清单未指定时)。
 	DefaultTimeout time.Duration
 	// Version runner 版本。
@@ -107,6 +110,9 @@ func (n *Node) makeHandler(t toolspec.Tool) mcp.ToolHandler {
 		if err != nil {
 			return errResult(fmt.Sprintf("参数解析失败: %v", err)), nil
 		}
+		if msg := n.ensureTool(ctx, t); msg != "" {
+			return errResult(msg), nil
+		}
 		argv, err := t.BuildArgs(args)
 		if err != nil {
 			return errResult(fmt.Sprintf("参数不合法: %v", err)), nil
@@ -128,6 +134,23 @@ func (n *Node) makeHandler(t toolspec.Tool) mcp.ToolHandler {
 		}
 		return toolResult(t.Name, spec, res), nil
 	}
+}
+
+// ensureTool 确保工具就绪; 返回非空字符串表示错误消息(给 MCP 回错)。
+func (n *Node) ensureTool(ctx context.Context, t toolspec.Tool) string {
+	if n.opts.Provisioner == nil {
+		return ""
+	}
+	if n.opts.Provisioner.Available(t.Cmd) {
+		return ""
+	}
+	if !n.opts.Provisioner.OnDemand() {
+		return fmt.Sprintf("工具 %q(cmd=%s) 当前不可用; 未开启按需自动安装(provision.on_demand)", t.Name, t.Cmd)
+	}
+	if _, err := n.opts.Provisioner.Ensure(ctx, t); err != nil {
+		return fmt.Sprintf("自动安装工具 %q 失败: %v", t.Name, err)
+	}
+	return ""
 }
 
 // runWithEgress 注入出口代理环境变量执行; 被封(rotating/tor)时自动换 IP 重试。

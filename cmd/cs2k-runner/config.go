@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"cyberstrike-ai/enhanced/execnode/egress"
+	"cyberstrike-ai/enhanced/execnode/provision"
 
 	"gopkg.in/yaml.v3"
 )
@@ -40,6 +41,9 @@ type RunnerConfig struct {
 
 	// Egress 出口配置 (切片3): direct/fixed/rotating/tor。省略=直连。
 	Egress egress.Config `yaml:"egress,omitempty"`
+
+	// Provision 缺工具自动安装 (切片4): 默认关闭。
+	Provision provision.Config `yaml:"provision,omitempty"`
 }
 
 func loadRunnerConfig(path string) (*RunnerConfig, error) {

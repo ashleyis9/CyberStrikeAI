@@ -146,3 +146,20 @@ cs2k-runner node --config node.yaml
 - 代理只覆盖**应用层/connect 类**流量（HTTP、TCP connect 扫描、多数 recon 工具）。
 - `nmap -sS` 等**原始 SYN / 底层包扫描穿不过 SOCKS/HTTP 代理**，要改这类扫描的出口 IP，只能让**节点整机挂 VPN**。
 - Tor 慢、很多目标封 Tor 出口、只走 TCP、共享出口 opsec 差，**只当兜底**。
+
+---
+
+## 缺工具自动安装（切片 4）
+
+节点缺某工具时，可按清单（`exec_tools.yaml` 里每个工具的 `source` / `version` / `checksum`）自动安装。在 `node.yaml` 的 `provision:` 段开启。
+
+**供应链安全第一（默认关闭，不主动乱装）**：
+- 只认白名单来源：`apt:<pkg>`、`go:<module>@<version>`、`docker`、`url:https://...`。
+- `url` 源**必须**带 `checksum: "sha256:..."`，且下载主机在 `trusted_url_hosts` 白名单内；下载后校验一致才落地，不一致直接拒绝（fail-closed）。
+- `go` 源**必须锁版本**（`module@vX.Y.Z`，不接受 `@latest`），走 Go module proxy + `sum.golang.org` 自带校验。
+- `apt` 源在给了 `version` 时锁版本安装。
+- `docker` 源表示"该工具由容器镜像提供"，主机不安装。
+
+**推荐生产路径**：执行节点直接用**预装常用工具集的 Docker 镜像**（nmap/nuclei/httpx/sqlmap/ffuf… 开箱即用），`provision` 清单只负责按需补长尾冷门工具。这样既省事又把供应链面收到最小。
+
+**注意**：`provision` 在主机上安装（apt/go/url），对 **process 执行后端**有效；若工具执行走 **Docker 后端**，工具必须在**镜像**里，主机安装不会进容器——此时请用预装镜像而非主机 provision。`url`/`apt` 落地到 `/usr/local/bin` 等通常需要相应权限。
