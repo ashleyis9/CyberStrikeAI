@@ -179,3 +179,18 @@ enhanced/execnode/
 - 「执行设备」UI 摆位：**默认和渠道/思考下拉同排第三个**；可后续调。
 - PKI：**默认自建红队 CA（`gen-ca`），relay/节点各一张证书**；不接公网 CA。
 - 节点执行后端：**默认 Docker（跨平台 `docker` CLI）**；Win/Mac 推荐 Docker Desktop，Linux 可回退进程后端（谨慎档要求无容器不执行）。
+
+## 6. 执行设备选择为什么目前是「全局」的（每会话隔离的取舍）
+
+设计意图里写的是「按会话或按任务选」执行设备，但本期落地的是**全局单一选择**（`GET/PUT /api/enhanced/exec/select` 设的是整个后端进程的当前执行设备，所有会话共享）。原因是**不碰主干**的约束下，每会话隔离做不干净：
+
+- 路由约束挂在上游唯一的 `SetToolAuthorizer` 卡口上，授权器签名是 `func(ctx, toolName, args) error`（见 `enhanced/execroute/router.go` 的 `AuthorizeFunc`）——**上下文里没有会话 ID / 任务 ID**，授权器无从知道「这次工具调用属于哪个会话」，也就无法按会话施加不同的设备约束。
+- 同理，三端（Web/浏览器插件/Burp）的「执行设备」下拉发送前走的是同一个 `PUT /select`，**后设的覆盖先设的**，最后一次请求的选择全局生效。三端代码里都已注明这一点（Burp 进度行标「全局生效」）。
+
+**要做成真正每会话隔离，需要的核心改动**（故本期不做，留作独立项）：
+
+1. 在 agent 请求入口把 `conversationId` 透进工具调用的 `context.Context`（上游 `ChatRequest.conversationId` 已有，但没往下带到授权器）。
+2. `execroute` 的选择状态从「单值」改成「按会话 ID 的 map」，`WrapAuthorizer` 从 ctx 取会话 ID 查对应设备。
+3. 三端的 `PUT /select` 带上 `conversationId`，而不是设全局。
+
+这三步都要改到 `internal/`（主干），和「主干只读」原则冲突，因此本期保持全局 + 在三端 UI 和本文档里如实说明。单机红队自用、同一时间一个人在跑的场景下，全局选择已够用；多人/多会话并发跑不同节点时才需要上面的核心改动。

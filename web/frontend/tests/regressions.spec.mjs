@@ -618,7 +618,7 @@ test.describe('chat composer settings', () => {
             const value = popover.locator('.chat-reasoning-value[role="status"]');
             const menu = page.locator('.chat-reasoning-mode-menu');
             await expect(popover).toBeVisible();
-            await expect(popover.getByRole('combobox')).toHaveCount(1);
+            await expect(popover.getByRole('combobox')).toHaveCount(2); // AI 通道 + 阶段九执行设备
             await expect(channel).toHaveAttribute('aria-labelledby', /\S+/);
             await expect(popover.getByRole('combobox', { name: label('chat.hitlModeLabel'), exact: true })).toHaveCount(0);
             await channel.click();
@@ -685,7 +685,7 @@ test.describe('chat composer settings', () => {
         const mode = popover.getByRole('button', { name: label('chat.reasoningModeLabel'), exact: true });
         const slider = popover.getByRole('slider', { name: label('chat.reasoningEffortLabel'), exact: true });
         const value = popover.locator('.chat-reasoning-value[role="status"]');
-        await expect(popover.getByRole('combobox')).toHaveCount(1);
+        await expect(popover.getByRole('combobox')).toHaveCount(2); // AI 通道 + 阶段九执行设备
         await expect(popover.getByRole('slider')).toHaveCount(1);
         await expect(slider).toHaveAttribute('aria-valuemin', '0');
         await expect(slider).toHaveAttribute('aria-valuemax', '7');
@@ -1032,7 +1032,7 @@ test.describe('chat composer read-only permissions', () => {
         const slider = popover.getByRole('slider', { name: label('chat.reasoningEffortLabel'), exact: true });
         const reset = popover.getByRole('button', { name: label('chat.reasoningReset', '重置推理设置'), exact: true });
         const value = popover.locator('.chat-reasoning-value[role="status"]');
-        await expect(popover.getByRole('combobox')).toHaveCount(1);
+        await expect(popover.getByRole('combobox')).toHaveCount(2); // AI 通道 + 阶段九执行设备
         await expect(channel).toHaveText('示例通道 B');
         await expect(channel).toBeDisabled();
         await expect(mode).toHaveAttribute('title', new RegExp(label('chat.reasoningModeAuto')));
