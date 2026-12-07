@@ -27,6 +27,7 @@ import (
 	"cyberstrike-ai/internal/authctx"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
+	"cyberstrike-ai/internal/reasoning"
 	"cyberstrike-ai/internal/security"
 
 	"github.com/gin-gonic/gin"
@@ -49,6 +50,10 @@ const (
 	robotCmdModes         = "模式"
 	robotCmdModesList     = "模式列表"
 	robotCmdSwitchMode    = "切换模式"
+	robotCmdChannel       = "渠道"
+	robotCmdChannelList   = "渠道列表"
+	robotCmdSwitchChannel = "切换渠道"
+	robotCmdThinking      = "思考"
 	robotCmdDelete        = "删除"
 	robotCmdVersion       = "版本"
 	robotCmdProjects      = "项目"
@@ -85,6 +90,9 @@ type RobotHandler struct {
 	sessions             map[string]string             // key: "platform_userID", value: conversationID
 	sessionRoles         map[string]string             // key: "platform_userID", value: roleName（默认"默认"）
 	sessionModes         map[string]string             // key: "platform_userID", value: agent mode
+	sessionChannels      map[string]string             // key: "platform_userID", value: AI 渠道 ID（空=默认渠道）
+	sessionReasoningMode map[string]string             // key: "platform_userID", value: 思考模式（空=不覆盖）
+	sessionReasoningEffort map[string]string           // key: "platform_userID", value: 思考强度（空=不指定）
 	cancelMu             sync.Mutex                    // 保护 runningCancels
 	runningCancels       map[string]context.CancelFunc // key: "platform_userID", 用于停止命令中断任务
 	wecomReplay          map[string]time.Time
@@ -103,6 +111,9 @@ func NewRobotHandler(cfg *config.Config, db *database.DB, agentHandler *AgentHan
 		sessions:             make(map[string]string),
 		sessionRoles:         make(map[string]string),
 		sessionModes:         make(map[string]string),
+		sessionChannels:      make(map[string]string),
+		sessionReasoningMode: make(map[string]string),
+		sessionReasoningEffort: make(map[string]string),
 		runningCancels:       make(map[string]context.CancelFunc),
 		wecomReplay:          make(map[string]time.Time),
 		pendingConfirmations: make(map[string]robotPendingConfirmation),
@@ -360,6 +371,120 @@ func (h *RobotHandler) setAgentMode(platform, userID, mode string) {
 	h.persistSessionBinding(sk, convID, role, mode)
 }
 
+// loadSessionPrefs 从持久化存储读取机器人会话的渠道/思考偏好；读取失败或不存在时返回全空（即不覆盖）。
+func (h *RobotHandler) loadSessionPrefs(sk string) (channelID, reasoningMode, reasoningEffort string) {
+	if h.db == nil || strings.TrimSpace(sk) == "" {
+		return "", "", ""
+	}
+	prefs, err := h.db.GetRobotSessionPrefs(sk)
+	if err != nil {
+		h.logger.Warn("读取机器人会话渠道/思考偏好失败", zap.String("session_key", sk), zap.Error(err))
+		return "", "", ""
+	}
+	if prefs == nil {
+		return "", "", ""
+	}
+	return prefs.AIChannelID, prefs.ReasoningMode, prefs.ReasoningEffort
+}
+
+// persistSessionPrefs 写入机器人会话的渠道/思考偏好（三个字段均可为空，表示不覆盖）。
+func (h *RobotHandler) persistSessionPrefs(sk, channelID, reasoningMode, reasoningEffort string) {
+	if h.db == nil || strings.TrimSpace(sk) == "" {
+		return
+	}
+	if err := h.db.UpsertRobotSessionPrefs(sk, channelID, reasoningMode, reasoningEffort); err != nil {
+		h.logger.Warn("写入机器人会话渠道/思考偏好失败", zap.String("session_key", sk), zap.Error(err))
+	}
+}
+
+// getAIChannel 获取当前用户选择的 AI 渠道 ID，未设置时返回空字符串（表示跟随默认渠道）。
+func (h *RobotHandler) getAIChannel(platform, userID string) string {
+	sk := h.sessionKey(platform, userID)
+	h.mu.RLock()
+	channelID, loaded := h.sessionChannels[sk]
+	h.mu.RUnlock()
+	if loaded {
+		return channelID
+	}
+	channelID, mode, effort := h.loadSessionPrefs(sk)
+	h.mu.Lock()
+	h.sessionChannels[sk] = channelID
+	if _, ok := h.sessionReasoningMode[sk]; !ok {
+		h.sessionReasoningMode[sk] = mode
+	}
+	if _, ok := h.sessionReasoningEffort[sk]; !ok {
+		h.sessionReasoningEffort[sk] = effort
+	}
+	h.mu.Unlock()
+	return channelID
+}
+
+// setAIChannel 设置当前用户使用的 AI 渠道 ID；传入空字符串表示清除覆盖，跟随默认渠道。
+func (h *RobotHandler) setAIChannel(platform, userID, channelID string) {
+	sk := h.sessionKey(platform, userID)
+	h.mu.Lock()
+	h.sessionChannels[sk] = channelID
+	mode := h.sessionReasoningMode[sk]
+	effort := h.sessionReasoningEffort[sk]
+	h.mu.Unlock()
+	h.persistSessionPrefs(sk, channelID, mode, effort)
+}
+
+// getReasoningMode 获取当前用户的思考模式覆盖，未设置时返回空字符串（表示不覆盖，跟随默认）。
+func (h *RobotHandler) getReasoningMode(platform, userID string) string {
+	sk := h.sessionKey(platform, userID)
+	h.mu.RLock()
+	mode, loaded := h.sessionReasoningMode[sk]
+	h.mu.RUnlock()
+	if loaded {
+		return mode
+	}
+	channelID, mode, effort := h.loadSessionPrefs(sk)
+	h.mu.Lock()
+	if _, ok := h.sessionChannels[sk]; !ok {
+		h.sessionChannels[sk] = channelID
+	}
+	h.sessionReasoningMode[sk] = mode
+	if _, ok := h.sessionReasoningEffort[sk]; !ok {
+		h.sessionReasoningEffort[sk] = effort
+	}
+	h.mu.Unlock()
+	return mode
+}
+
+// getReasoningEffort 获取当前用户的思考强度覆盖，未设置时返回空字符串（表示不指定）。
+func (h *RobotHandler) getReasoningEffort(platform, userID string) string {
+	sk := h.sessionKey(platform, userID)
+	h.mu.RLock()
+	effort, loaded := h.sessionReasoningEffort[sk]
+	h.mu.RUnlock()
+	if loaded {
+		return effort
+	}
+	channelID, mode, effort := h.loadSessionPrefs(sk)
+	h.mu.Lock()
+	if _, ok := h.sessionChannels[sk]; !ok {
+		h.sessionChannels[sk] = channelID
+	}
+	if _, ok := h.sessionReasoningMode[sk]; !ok {
+		h.sessionReasoningMode[sk] = mode
+	}
+	h.sessionReasoningEffort[sk] = effort
+	h.mu.Unlock()
+	return effort
+}
+
+// setReasoning 设置当前用户的思考模式与思考强度覆盖；mode/effort 传空字符串表示不设置/清除该项。
+func (h *RobotHandler) setReasoning(platform, userID, mode, effort string) {
+	sk := h.sessionKey(platform, userID)
+	h.mu.Lock()
+	h.sessionReasoningMode[sk] = mode
+	h.sessionReasoningEffort[sk] = effort
+	channelID := h.sessionChannels[sk]
+	h.mu.Unlock()
+	h.persistSessionPrefs(sk, channelID, mode, effort)
+}
+
 // clearConversation 清空当前会话（切换到新对话）
 func (h *RobotHandler) clearConversation(platform, userID string, access *database.RBACAccess) (newConvID string) {
 	title := "新对话 " + time.Now().Format("01-02 15:04")
@@ -440,7 +565,10 @@ func (h *RobotHandler) HandleMessage(platform, userID, text string) (reply strin
 	}()
 	role := h.getRole(platform, userID)
 	agentMode := h.getAgentMode(platform, userID)
-	resp, newConvID, err := h.agentHandler.ProcessMessageForRobot(ctx, platform, robotPrincipal(access), convID, text, role, agentMode)
+	channelID := h.getAIChannel(platform, userID)
+	reasoningMode := h.getReasoningMode(platform, userID)
+	reasoningEffort := h.getReasoningEffort(platform, userID)
+	resp, newConvID, err := h.agentHandler.ProcessMessageForRobot(ctx, platform, robotPrincipal(access), convID, text, role, agentMode, channelID, reasoningMode, reasoningEffort)
 	if err != nil {
 		h.logger.Warn("机器人 Agent 执行失败", zap.String("platform", platform), zap.String("userID", userID), zap.Error(err))
 		if errors.Is(err, context.Canceled) {
@@ -492,6 +620,8 @@ func (h *RobotHandler) cmdHelp(platform, userID string) string {
 	}
 	if can("agent:execute") {
 		b.WriteString("\n【模式 Mode】\n· 模式 / modes — 列出对话模式与当前选择\n· 模式 <名称> / mode <name> — 切换对话模式\n· 停止 / stop — 中断当前任务\n")
+		b.WriteString("\n【渠道 Channel】\n· 渠道 / channels — 列出可用 AI 渠道与当前选择\n· 渠道 <ID> / channel <ID> — 切换 AI 渠道；渠道 默认 — 恢复系统默认渠道\n")
+		b.WriteString("\n【思考 Thinking】\n· 思考 / thinking — 查看当前思考模式/强度\n· 思考 <模式> [强度] / thinking <mode> [effort] — 设置思考开关与强度（模式：默认/关闭/开启/自动，强度：minimal/low/medium/high/xhigh/max/ultra）\n")
 	}
 	if can("vulnerability:read") {
 		b.WriteString("\n【漏洞提醒 Vulnerability alerts】\n· 漏洞提醒 — 查看订阅状态\n· 漏洞提醒 开启 / vuln alerts on — 开启提醒\n· 漏洞提醒 仅严重|高危以上|中危以上 / vuln alerts critical|high|medium — 设置最低级别\n· 漏洞提醒 关闭 / vuln alerts off — 关闭提醒\n")
@@ -991,6 +1121,176 @@ func (h *RobotHandler) cmdSwitchMode(platform, userID, input string) string {
 	return fmt.Sprintf("已切换对话模式：%s\n后续消息和新对话将使用该模式。", robotAgentModeLabel(mode))
 }
 
+// cmdChannels 列出可用 AI 渠道，标注默认渠道与当前用户选择。
+func (h *RobotHandler) cmdChannels(platform, userID string) string {
+	if h.config == nil || len(h.config.AI.Channels) == 0 {
+		return "暂无可用 AI 渠道（使用系统默认配置）。"
+	}
+	current := h.getAIChannel(platform, userID)
+	defaultID := config.NormalizeAIChannelID(h.config.AI.DefaultChannel)
+	ids := make([]string, 0, len(h.config.AI.Channels))
+	for id := range h.config.AI.Channels {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var b strings.Builder
+	b.WriteString("【AI 渠道列表】\n")
+	for _, id := range ids {
+		ch := h.config.AI.Channels[id]
+		label := ch.Name
+		if label == "" {
+			label = ch.Model
+		}
+		marker := ""
+		if id == defaultID {
+			marker += "（默认）"
+		}
+		if (current == "" && id == defaultID) || current == id {
+			marker += " ← 当前"
+		}
+		b.WriteString(fmt.Sprintf("· %s — %s%s\n", id, label, marker))
+	}
+	b.WriteString("\n切换示例：渠道 " + ids[0] + "\n恢复默认：渠道 默认")
+	return b.String()
+}
+
+// cmdSwitchChannel 切换当前用户使用的 AI 渠道；输入"默认"/"default"清除覆盖。
+func (h *RobotHandler) cmdSwitchChannel(platform, userID, input string) string {
+	input = strings.TrimSpace(input)
+	if input == "" {
+		return "请指定渠道 ID，例如：渠道 " + firstChannelIDExample(h.config) + "\n发送「渠道列表」查看可用渠道。"
+	}
+	if lower := strings.ToLower(input); lower == "default" || input == "默认" {
+		h.setAIChannel(platform, userID, "")
+		return "已清除渠道覆盖，后续消息将使用系统默认渠道。"
+	}
+	if h.config == nil || len(h.config.AI.Channels) == 0 {
+		return "暂无可用 AI 渠道。"
+	}
+	normalized := config.NormalizeAIChannelID(input)
+	if _, ok := h.config.AI.Channels[normalized]; ok {
+		h.setAIChannel(platform, userID, normalized)
+		return fmt.Sprintf("已切换 AI 渠道：%s\n后续消息将使用该渠道。", normalized)
+	}
+	// 按渠道名称（不区分大小写）匹配
+	for id, ch := range h.config.AI.Channels {
+		if strings.EqualFold(ch.Name, input) {
+			h.setAIChannel(platform, userID, id)
+			return fmt.Sprintf("已切换 AI 渠道：%s（%s）\n后续消息将使用该渠道。", id, ch.Name)
+		}
+	}
+	return fmt.Sprintf("渠道「%s」不存在。发送「渠道列表」查看可用渠道。", input)
+}
+
+func firstChannelIDExample(cfg *config.Config) string {
+	if cfg == nil || len(cfg.AI.Channels) == 0 {
+		return "xxx"
+	}
+	ids := make([]string, 0, len(cfg.AI.Channels))
+	for id := range cfg.AI.Channels {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids[0]
+}
+
+func robotReasoningModeLabel(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "off":
+		return "关闭"
+	case "on":
+		return "开启"
+	case "auto":
+		return "自动"
+	default:
+		return "跟随默认"
+	}
+}
+
+func robotReasoningEffortLabel(effort string) string {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "minimal":
+		return "minimal（最低）"
+	case "low":
+		return "low（低）"
+	case "medium":
+		return "medium（中）"
+	case "high":
+		return "high（高）"
+	case "xhigh":
+		return "xhigh（很高）"
+	case "max":
+		return "max（最高）"
+	case "ultra":
+		return "ultra（顶格，需模型/网关支持）"
+	default:
+		return "跟随默认"
+	}
+}
+
+// parseRobotReasoningMode 解析"思考"指令的模式参数；返回空字符串表示清除覆盖（跟随默认）。
+func parseRobotReasoningMode(input string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(input)) {
+	case "off", "关闭", "关":
+		return "off", true
+	case "on", "开启", "开":
+		return "on", true
+	case "auto", "自动":
+		return "auto", true
+	case "default", "默认", "跟随默认", "":
+		return "", true
+	default:
+		return "", false
+	}
+}
+
+// parseRobotReasoningEffort 解析"思考"指令的强度参数；返回空字符串表示不指定强度。
+func parseRobotReasoningEffort(input string) (string, bool) {
+	e := strings.ToLower(strings.TrimSpace(input))
+	switch e {
+	case "", "default", "默认":
+		return "", true
+	}
+	for _, valid := range reasoning.ValidEfforts {
+		if e == valid {
+			return e, true
+		}
+	}
+	return "", false
+}
+
+// cmdThinking 显示当前思考模式/强度设置与用法示例。
+func (h *RobotHandler) cmdThinking(platform, userID string) string {
+	mode := h.getReasoningMode(platform, userID)
+	effort := h.getReasoningEffort(platform, userID)
+	return fmt.Sprintf(
+		"【思考开关】\n当前模式：%s\n当前强度：%s\n\n用法：思考 <模式> [强度]\n模式可选：默认/关闭/开启/自动（default/off/on/auto）\n强度可选：minimal/low/medium/high/xhigh/max/ultra\n示例：思考 开启 high\n仅思考 开启 不指定强度时使用系统默认强度。\n注意：xhigh/max/ultra 为扩展档位，模型或中转站不支持时通常会被忽略。",
+		robotReasoningModeLabel(mode), robotReasoningEffortLabel(effort),
+	)
+}
+
+// cmdSetThinking 设置思考模式与可选的思考强度，输入形如"开启 high"或"关闭"。
+func (h *RobotHandler) cmdSetThinking(platform, userID, input string) string {
+	fields := strings.Fields(strings.TrimSpace(input))
+	if len(fields) == 0 {
+		return h.cmdThinking(platform, userID)
+	}
+	mode, ok := parseRobotReasoningMode(fields[0])
+	if !ok {
+		return fmt.Sprintf("不支持的思考模式「%s」。可选：默认/关闭/开启/自动。", fields[0])
+	}
+	effort := ""
+	if len(fields) > 1 {
+		parsedEffort, ok := parseRobotReasoningEffort(fields[1])
+		if !ok {
+			return fmt.Sprintf("不支持的思考强度「%s」。可选：minimal/low/medium/high/xhigh/max/ultra。", fields[1])
+		}
+		effort = parsedEffort
+	}
+	h.setReasoning(platform, userID, mode, effort)
+	return fmt.Sprintf("已设置思考开关：模式=%s，强度=%s", robotReasoningModeLabel(mode), robotReasoningEffortLabel(effort))
+}
+
 func (h *RobotHandler) cmdDelete(platform, userID, convID string) string {
 	if convID == "" {
 		return "请指定对话 ID，例如：删除 xxx-xxx-xxx"
@@ -1107,6 +1407,12 @@ func robotCommandPermission(text string) (string, bool) {
 		return "roles:read", true
 	case text == robotCmdModes || text == robotCmdModesList || text == "modes",
 		strings.HasPrefix(text, robotCmdModes+" "), strings.HasPrefix(text, robotCmdSwitchMode+" "), strings.HasPrefix(text, "mode "):
+		return "agent:execute", true
+	case text == robotCmdChannel || text == robotCmdChannelList || text == "channel" || text == "channels",
+		strings.HasPrefix(text, robotCmdChannel+" "), strings.HasPrefix(text, robotCmdSwitchChannel+" "), strings.HasPrefix(text, "channel "):
+		return "agent:execute", true
+	case text == robotCmdThinking || text == "thinking",
+		strings.HasPrefix(text, robotCmdThinking+" "), strings.HasPrefix(text, "thinking "):
 		return "agent:execute", true
 	case text == robotCmdPermissions || text == "permissions":
 		return "", true
@@ -1335,6 +1641,29 @@ func (h *RobotHandler) handleRobotCommand(platform, userID, text string) (string
 			mode = strings.TrimSpace(text[5:])
 		}
 		return h.cmdSwitchMode(platform, userID, mode), true
+	case text == robotCmdChannel || text == robotCmdChannelList || text == "channel" || text == "channels":
+		return h.cmdChannels(platform, userID), true
+	case strings.HasPrefix(text, robotCmdChannel+" ") || strings.HasPrefix(text, robotCmdSwitchChannel+" ") || strings.HasPrefix(text, "channel "):
+		var channelID string
+		switch {
+		case strings.HasPrefix(text, robotCmdChannel+" "):
+			channelID = strings.TrimSpace(text[len(robotCmdChannel)+1:])
+		case strings.HasPrefix(text, robotCmdSwitchChannel+" "):
+			channelID = strings.TrimSpace(text[len(robotCmdSwitchChannel)+1:])
+		default:
+			channelID = strings.TrimSpace(text[8:])
+		}
+		return h.cmdSwitchChannel(platform, userID, channelID), true
+	case text == robotCmdThinking || text == "thinking":
+		return h.cmdThinking(platform, userID), true
+	case strings.HasPrefix(text, robotCmdThinking+" ") || strings.HasPrefix(text, "thinking "):
+		var arg string
+		if strings.HasPrefix(text, robotCmdThinking+" ") {
+			arg = strings.TrimSpace(text[len(robotCmdThinking)+1:])
+		} else {
+			arg = strings.TrimSpace(text[9:])
+		}
+		return h.cmdSetThinking(platform, userID, arg), true
 	case text == robotCmdPermissions || text == "permissions":
 		return h.cmdPermissions(platform, userID), true
 	case text == robotCmdDoctor || text == "doctor":

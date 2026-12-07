@@ -480,6 +480,16 @@ CREATE TABLE robot_user_sessions (
     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
 );
 
+-- 机器人会话级 AI 渠道/思考开关覆盖（「渠道」「思考」指令），与 robot_user_sessions 独立存储：
+-- 不依赖某一次对话存在，解绑/换对话不清空这里的选择。三个字段空串均表示“不覆盖，跟随默认配置”。
+CREATE TABLE robot_session_prefs (
+    session_key TEXT PRIMARY KEY,
+    ai_channel_id TEXT NOT NULL DEFAULT '',
+    reasoning_mode TEXT NOT NULL DEFAULT '',
+    reasoning_effort TEXT NOT NULL DEFAULT '',
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE skill_stats (
     skill_name TEXT PRIMARY KEY,
     total_calls INTEGER NOT NULL DEFAULT 0,
@@ -849,6 +859,8 @@ CREATE INDEX idx_robot_binding_codes_expiry ON robot_binding_codes(expires_at);
 CREATE INDEX idx_robot_user_bindings_user ON robot_user_bindings(rbac_user_id);
 
 CREATE INDEX idx_robot_user_sessions_updated_at ON robot_user_sessions(updated_at);
+
+CREATE INDEX idx_robot_session_prefs_updated_at ON robot_session_prefs(updated_at);
 
 CREATE INDEX idx_tool_executions_conversation ON tool_executions(conversation_id);
 

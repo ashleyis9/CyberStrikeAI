@@ -7,6 +7,7 @@ const catalogCache = {
   token: '',
   projects: null,
   roles: null,
+  channels: null,
   fetchedAt: 0,
 };
 
@@ -19,21 +20,24 @@ function catalogCacheValid(baseUrl, token) {
 function invalidateCatalogCache() {
   catalogCache.projects = null;
   catalogCache.roles = null;
+  catalogCache.channels = null;
   catalogCache.fetchedAt = 0;
 }
 
 async function fetchCatalogCached(baseUrl, token, signal) {
-  if (catalogCacheValid(baseUrl, token) && catalogCache.projects && catalogCache.roles) {
-    return { projects: catalogCache.projects, roles: catalogCache.roles };
+  if (catalogCacheValid(baseUrl, token) && catalogCache.projects && catalogCache.roles && catalogCache.channels) {
+    return { projects: catalogCache.projects, roles: catalogCache.roles, channels: catalogCache.channels };
   }
-  const [projects, roles] = await Promise.all([
+  const [projects, roles, channels] = await Promise.all([
     fetchProjects(baseUrl, token, signal),
     fetchRoles(baseUrl, token, signal),
+    fetchAIChannels(baseUrl, token, signal),
   ]);
   catalogCache.baseUrl = baseUrl;
   catalogCache.token = token;
   catalogCache.projects = projects;
   catalogCache.roles = roles;
+  catalogCache.channels = channels;
   catalogCache.fetchedAt = Date.now();
-  return { projects, roles };
+  return { projects, roles, channels };
 }

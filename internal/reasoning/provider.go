@@ -152,14 +152,23 @@ func effectiveEffort(sr *config.OpenAIReasoningConfig, client *ClientIntent, all
 	return se
 }
 
+// ValidModes lists the client-overridable reasoning modes (ChatReasoningRequest.Mode /
+// 机器人「思考」指令), in increasing-intervention order. "default" means "不覆盖，跟随系统/渠道设置"。
+var ValidModes = []string{"default", "off", "on", "auto"}
+
+// ValidEfforts lists the client-overridable reasoning effort levels (ChatReasoningRequest.Effort /
+// 机器人「思考」指令第二个参数), low→high. xhigh/max/ultra are extension levels, passed through
+// as-is to the gateway; a model/gateway that does not recognize them usually just ignores the field.
+var ValidEfforts = []string{"minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+
 func normalizeEffort(s string) string {
 	e := strings.ToLower(strings.TrimSpace(s))
-	switch e {
-	case "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
-		return e
-	default:
-		return ""
+	for _, valid := range ValidEfforts {
+		if e == valid {
+			return e
+		}
 	}
+	return ""
 }
 
 func resolveWireProfile(oa *config.OpenAIConfig, sr *config.OpenAIReasoningConfig) wireProfile {

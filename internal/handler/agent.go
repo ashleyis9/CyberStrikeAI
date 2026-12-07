@@ -828,16 +828,18 @@ func (h *AgentHandler) finalizeRobotAgentSuccess(taskCtx context.Context, assist
 
 func (h *AgentHandler) runRobotAgentSingleWithRetry(
 	taskCtx context.Context,
+	runCfg *config.Config,
 	conversationID, finalMessage string,
 	history []agent.ChatMessage,
 	roleTools []string,
 	progressCallback agent.ProgressCallback,
+	reasoningIntent *reasoning.ClientIntent,
 	assistantMessageID string,
 	taskStatus *string,
 ) (string, string, error) {
 	resultMA, errMA := multiagent.RunSingleAgent(
-		taskCtx, h.config, &h.config.MultiAgent, h.agent, h.db, h.logger,
-		conversationID, h.conversationProjectID(conversationID), finalMessage, history, roleTools, progressCallback, nil, h.agentSessionContextBlock(conversationID),
+		taskCtx, runCfg, &runCfg.MultiAgent, h.agent, h.db, h.logger,
+		conversationID, h.conversationProjectID(conversationID), finalMessage, history, roleTools, progressCallback, reasoningIntent, h.agentSessionContextBlock(conversationID),
 	)
 	if errMA != nil {
 		*taskStatus = "failed"
@@ -850,17 +852,19 @@ func (h *AgentHandler) runRobotAgentSingleWithRetry(
 
 func (h *AgentHandler) runRobotMultiAgentWithRetry(
 	taskCtx context.Context,
+	runCfg *config.Config,
 	conversationID, finalMessage, orchestration string,
 	history []agent.ChatMessage,
 	roleTools []string,
 	progressCallback agent.ProgressCallback,
+	reasoningIntent *reasoning.ClientIntent,
 	assistantMessageID string,
 	taskStatus *string,
 ) (string, string, error) {
 	resultMA, errMA := multiagent.RunMultiAgent(
-		taskCtx, h.config, &h.config.MultiAgent, h.agent, h.db, h.logger,
+		taskCtx, runCfg, &runCfg.MultiAgent, h.agent, h.db, h.logger,
 		conversationID, h.conversationProjectID(conversationID), finalMessage, history, roleTools, progressCallback,
-		h.agentsMarkdownDir, orchestration, nil, h.agentSessionContextBlock(conversationID),
+		h.agentsMarkdownDir, orchestration, reasoningIntent, h.agentSessionContextBlock(conversationID),
 	)
 	if errMA != nil {
 		*taskStatus = "failed"
@@ -872,13 +876,24 @@ func (h *AgentHandler) runRobotMultiAgentWithRetry(
 }
 
 // ProcessMessageForRobot 供机器人（企业微信/钉钉/飞书）调用：Agent 单/多代理执行路径（含 progressCallback、过程详情），仅不发送 SSE，最后返回完整回复
-func (h *AgentHandler) ProcessMessageForRobot(ctx context.Context, platform string, principal authctx.Principal, conversationID, message, role, agentMode string) (response string, convID string, err error) {
+// ProcessMessageForRobot 的 aiChannelID/reasoningMode/reasoningEffort 为机器人会话级覆盖（由「渠道」「思考」
+// 指令设置，持久化在 robot_session_prefs，与 /api/agent(-loop)/stream 的 aiChannelId/reasoning 字段同源）；
+// 均为空表示不覆盖，沿用渠道默认配置（与 Web 端 ChatRequest 语义一致）。
+func (h *AgentHandler) ProcessMessageForRobot(ctx context.Context, platform string, principal authctx.Principal, conversationID, message, role, agentMode, aiChannelID, reasoningMode, reasoningEffort string) (response string, convID string, err error) {
 	ownerUserID := strings.TrimSpace(principal.UserID)
 	if ownerUserID == "" {
 		return "", "", fmt.Errorf("authenticated robot principal is required")
 	}
 	if !principal.HasPermission("agent:execute") || !principal.HasPermission("chat:read") || !principal.HasPermission("chat:write") {
 		return "", "", fmt.Errorf("机器人账号缺少 agent:execute、chat:read 或 chat:write 权限")
+	}
+	runCfg, _, err := h.configForAIChannel(aiChannelID, message)
+	if err != nil {
+		return "", "", fmt.Errorf("AI 渠道解析失败: %w", err)
+	}
+	var reasoningIntent *reasoning.ClientIntent
+	if strings.TrimSpace(reasoningMode) != "" || strings.TrimSpace(reasoningEffort) != "" {
+		reasoningIntent = &reasoning.ClientIntent{Mode: reasoningMode, Effort: reasoningEffort}
 	}
 	ctx = authctx.WithPrincipal(ctx, principal)
 	if conversationID == "" {
@@ -972,13 +987,13 @@ func (h *AgentHandler) ProcessMessageForRobot(ctx context.Context, platform stri
 	}
 	switch robotMode {
 	case "single":
-		return h.runRobotAgentSingleWithRetry(taskCtx, conversationID, finalMessage, agentHistoryMessages, roleTools, progressCallback, assistantMessageID, &taskStatus)
+		return h.runRobotAgentSingleWithRetry(taskCtx, runCfg, conversationID, finalMessage, agentHistoryMessages, roleTools, progressCallback, reasoningIntent, assistantMessageID, &taskStatus)
 	case "deep", "plan_execute", "supervisor":
-		if h.config == nil || !h.config.MultiAgent.Enabled {
+		if runCfg == nil || !runCfg.MultiAgent.Enabled {
 			taskStatus = "failed"
 			return "", conversationID, fmt.Errorf("机器人对话模式 %s 需要启用 Agent 多代理", robotMode)
 		}
-		return h.runRobotMultiAgentWithRetry(taskCtx, conversationID, finalMessage, robotMode, agentHistoryMessages, roleTools, progressCallback, assistantMessageID, &taskStatus)
+		return h.runRobotMultiAgentWithRetry(taskCtx, runCfg, conversationID, finalMessage, robotMode, agentHistoryMessages, roleTools, progressCallback, reasoningIntent, assistantMessageID, &taskStatus)
 	}
 
 	taskStatus = "failed"

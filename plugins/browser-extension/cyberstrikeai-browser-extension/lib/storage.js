@@ -8,6 +8,9 @@ const STORAGE_KEYS = {
   lastProjectId: 'csai_last_project',
   lastRole: 'csai_last_role',
   lastAgentMode: 'csai_last_agent_mode',
+  lastChannelId: 'csai_last_channel',
+  lastThinkingMode: 'csai_last_thinking_mode',
+  lastThinkingEffort: 'csai_last_thinking_effort',
   lastInstruction: 'csai_last_instruction',
   filterApiOnly: 'csai_filter_api_only',
   captureEnabled: 'csai_capture_enabled',
@@ -145,6 +148,9 @@ async function loadConfig() {
     lastProjectId: data[STORAGE_KEYS.lastProjectId] || '',
     lastRole: data[STORAGE_KEYS.lastRole] || '',
     lastAgentMode: data[STORAGE_KEYS.lastAgentMode] || 'single',
+    lastChannelId: data[STORAGE_KEYS.lastChannelId] || '',
+    lastThinkingMode: data[STORAGE_KEYS.lastThinkingMode] || '',
+    lastThinkingEffort: data[STORAGE_KEYS.lastThinkingEffort] || '',
     lastInstruction: data[STORAGE_KEYS.lastInstruction] || DEFAULTS.lastInstruction,
     filterApiOnly: data[STORAGE_KEYS.filterApiOnly] !== false,
     captureEnabled: data[STORAGE_KEYS.captureEnabled] !== false,
@@ -162,6 +168,9 @@ async function saveConfig(partial) {
   if (partial.lastProjectId != null) localMap[STORAGE_KEYS.lastProjectId] = partial.lastProjectId;
   if (partial.lastRole != null) localMap[STORAGE_KEYS.lastRole] = partial.lastRole;
   if (partial.lastAgentMode != null) localMap[STORAGE_KEYS.lastAgentMode] = partial.lastAgentMode;
+  if (partial.lastChannelId != null) localMap[STORAGE_KEYS.lastChannelId] = partial.lastChannelId;
+  if (partial.lastThinkingMode != null) localMap[STORAGE_KEYS.lastThinkingMode] = partial.lastThinkingMode;
+  if (partial.lastThinkingEffort != null) localMap[STORAGE_KEYS.lastThinkingEffort] = partial.lastThinkingEffort;
   if (partial.lastInstruction != null) localMap[STORAGE_KEYS.lastInstruction] = partial.lastInstruction;
   if (partial.filterApiOnly != null) localMap[STORAGE_KEYS.filterApiOnly] = partial.filterApiOnly;
   if (partial.captureEnabled != null) localMap[STORAGE_KEYS.captureEnabled] = partial.captureEnabled;

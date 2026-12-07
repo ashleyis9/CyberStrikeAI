@@ -103,6 +103,25 @@ async function fetchRoles(baseUrl, token, signal) {
   return out;
 }
 
+async function fetchAIChannels(baseUrl, token, signal) {
+  const data = await apiFetch(baseUrl, '/api/config', {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+  });
+  const ai = (data && data.ai) || {};
+  const channels = ai.channels || {};
+  const defaultChannel = ai.default_channel || '';
+  const out = [{ id: '', label: 'Default' }];
+  const ids = Object.keys(channels).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  for (const id of ids) {
+    const ch = channels[id] || {};
+    let label = ch.name || ch.model || id;
+    if (id === defaultChannel) label += ' (default)';
+    out.push({ id, label });
+  }
+  return out;
+}
+
 function extractConversationId(ev) {
   if (!ev || typeof ev !== 'object') return '';
   if (ev.conversationId) return String(ev.conversationId).trim();
@@ -119,6 +138,13 @@ async function streamTest(baseUrl, token, options, handlers) {
   };
   if (options.projectId) body.projectId = options.projectId;
   if (mode.orchestration) body.orchestration = mode.orchestration;
+  if (options.aiChannelId) body.aiChannelId = options.aiChannelId;
+  if (options.thinkingMode || options.thinkingEffort) {
+    body.reasoning = {
+      mode: options.thinkingMode || '',
+      effort: options.thinkingEffort || '',
+    };
+  }
 
   const controller = new AbortController();
   if (handlers.setAbortController) handlers.setAbortController(controller);

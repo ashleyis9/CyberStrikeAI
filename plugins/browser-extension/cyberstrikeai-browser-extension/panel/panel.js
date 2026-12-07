@@ -1,7 +1,8 @@
 /* global chrome, loadConfig, saveConfig, baseUrlFrom, ensureHostPermission,
    loginAndValidate, validateTokenSession, fetchCatalogCached, invalidateCatalogCache, streamTest,
    cancelByConversationId, extractConversationId, AGENT_MODES, toPrompt,
-   defaultInstruction, markdownToHtml, CSAI_LIMITS, isExtensionContextError */
+   defaultInstruction, markdownToHtml, CSAI_LIMITS, isExtensionContextError,
+   REASONING_MODES, REASONING_EFFORTS */
 
 let config = {};
 let entries = [];
@@ -882,13 +883,17 @@ async function openSendDialog(entryOverride) {
   fillAgentSelect($('dlg-agent'), config.lastAgentMode);
   fillSelect($('dlg-project'), [{ id: '', label: 'Loading…' }], '');
   fillSelect($('dlg-role'), [{ id: '', label: 'Loading…' }], '');
+  fillSelect($('dlg-channel'), [{ id: '', label: 'Loading…' }], '');
+  fillSelect($('dlg-thinking-mode'), REASONING_MODES, config.lastThinkingMode);
+  fillSelect($('dlg-thinking-effort'), REASONING_EFFORTS, config.lastThinkingEffort);
   dlg.showModal();
 
   try {
-    const { projects, roles } = await fetchCatalogCached(baseUrl, token);
+    const { projects, roles, channels } = await fetchCatalogCached(baseUrl, token);
     fillSelect($('dlg-project'), projects, config.lastProjectId);
     const lastRole = config.lastRole === '默认' ? '' : config.lastRole;
     fillSelect($('dlg-role'), roles, lastRole);
+    fillSelect($('dlg-channel'), channels, config.lastChannelId);
   } catch (err) {
     if (await handleAuthFailure(err, 'Token invalid or expired — please Validate again')) {
       dlg.close();
@@ -896,6 +901,7 @@ async function openSendDialog(entryOverride) {
     }
     fillSelect($('dlg-project'), [{ id: '', label: '(load failed)' }], '');
     fillSelect($('dlg-role'), [{ id: '', label: 'Default' }], '');
+    fillSelect($('dlg-channel'), [{ id: '', label: 'Default' }], '');
   }
 
   dlg.dataset.entryId = e.id;
@@ -910,6 +916,9 @@ async function onSendConfirmed() {
   const projectId = $('dlg-project').value || '';
   const role = $('dlg-role').value || '';
   const agentMode = $('dlg-agent').value || 'single';
+  const aiChannelId = $('dlg-channel').value || '';
+  const thinkingMode = $('dlg-thinking-mode').value || '';
+  const thinkingEffort = $('dlg-thinking-effort').value || '';
 
   try {
     await saveConfig({
@@ -917,6 +926,9 @@ async function onSendConfirmed() {
       lastProjectId: projectId,
       lastRole: role,
       lastAgentMode: agentMode,
+      lastChannelId: aiChannelId,
+      lastThinkingMode: thinkingMode,
+      lastThinkingEffort: thinkingEffort,
     });
   } catch (err) {
     if (onContextLoss(err)) return;
@@ -937,13 +949,17 @@ async function onSendConfirmed() {
   const prompt = toPrompt(e, instruction);
   appendToRun(run.id, 'progress', `[*] ${e.title}\n[server] ${baseUrl}\n[mode] ${modeLabel}\n`);
   if (projectId) appendToRun(run.id, 'progress', `[project] ${projectId}\n`);
+  if (aiChannelId) appendToRun(run.id, 'progress', `[channel] ${aiChannelId}\n`);
+  if (thinkingMode || thinkingEffort) {
+    appendToRun(run.id, 'progress', `[thinking] mode=${thinkingMode || 'default'} effort=${thinkingEffort || 'default'}\n`);
+  }
   appendToRun(run.id, 'progress', '\n');
 
   try {
     await streamTest(
       baseUrl,
       token,
-      { message: prompt, role, projectId, agentMode },
+      { message: prompt, role, projectId, agentMode, aiChannelId, thinkingMode, thinkingEffort },
       {
         setAbortController(ctrl) {
           activeAbort = ctrl;

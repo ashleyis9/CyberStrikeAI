@@ -15,3 +15,22 @@ const CSAI_LIMITS = {
 
 const CSAI_DEFAULT_INSTRUCTION =
   'Perform web penetration testing on this traffic and output results. Test only this endpoint; do not expand to other APIs.';
+
+/** Thinking mode: follow channel default, force off, force on. Empty id = follow default. */
+const REASONING_MODES = [
+  { id: '', label: 'Follow default' },
+  { id: 'off', label: 'Off' },
+  { id: 'on', label: 'On' },
+];
+
+/** Thinking strength, 8 levels. Empty id = unspecified (use channel/model default). */
+const REASONING_EFFORTS = [
+  { id: '', label: 'Default' },
+  { id: 'minimal', label: 'Minimal' },
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+  { id: 'xhigh', label: 'X-High' },
+  { id: 'max', label: 'Max' },
+  { id: 'ultra', label: 'Ultra' },
+];
