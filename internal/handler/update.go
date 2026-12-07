@@ -290,18 +290,36 @@ func (h *UpdateHandler) Adopt(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"job_id": job.ID, "state": job.State, "bootID": h.bootID})
 }
 
+// applyConfirmWord is what the caller must type to actually run an apply. It is a
+// second gate on top of whatever the page's own "确定" button already asked: a typed
+// word survives a stray click, a scripted retry, or a request replayed from history
+// in a way a plain confirm flag on a button press does not.
+const applyConfirmWord = "sure"
+
 // Apply answers POST /api/system/update/apply. It starts one job and returns immediately;
 // a second concurrent apply is refused, because two processes moving the same working
 // tree and swapping the same binary is how an installation becomes unrecoverable.
+//
+// It also refuses outright unless the request body carries confirm:"sure" - typed by
+// a person, not defaulted by a client - because this is the one call that moves the
+// install tree and swaps the running binary, and there is no undo once the build starts.
 func (h *UpdateHandler) Apply(c *gin.Context) {
 	var body struct {
-		Restart bool `json:"restart"`
+		Restart bool   `json:"restart"`
+		Confirm string `json:"confirm"`
 	}
 	if c.Request.ContentLength > 0 {
 		if err := c.ShouldBindJSON(&body); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "请求体不是合法 JSON"})
 			return
 		}
+	}
+	if strings.ToLower(strings.TrimSpace(body.Confirm)) != applyConfirmWord {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":  "需要二次确认：请在请求中带上 confirm=\"sure\" 再执行更新",
+			"reason": "confirm_required",
+		})
+		return
 	}
 	if body.Restart && h.prepareRestart == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "本次启动没有提供重启钩子，更新完成后请由外部进程管理器重启服务"})

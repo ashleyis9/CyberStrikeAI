@@ -106,7 +106,7 @@ func TestUpdateStatusIsServedWithoutTouchingTheNetwork(t *testing.T) {
 func TestUpdateApplyReturnsAJobAndReportsAnHonestFailure(t *testing.T) {
 	router, _ := newUpdateRouter(t.TempDir(), nil)
 
-	w := doUpdate(router, http.MethodPost, "/api/system/update/apply", `{"restart":false}`)
+	w := doUpdate(router, http.MethodPost, "/api/system/update/apply", `{"restart":false,"confirm":"sure"}`)
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("apply should be accepted and return a handle, got %d %s", w.Code, w.Body)
 	}
@@ -153,12 +153,35 @@ func TestUpdateApplyReturnsAJobAndReportsAnHonestFailure(t *testing.T) {
 func TestUpdateApplyRefusesRestartWhenNothingCanStartTheProcessAgain(t *testing.T) {
 	router, _ := newUpdateRouter(t.TempDir(), nil)
 
-	w := doUpdate(router, http.MethodPost, "/api/system/update/apply", `{"restart":true}`)
+	w := doUpdate(router, http.MethodPost, "/api/system/update/apply", `{"restart":true,"confirm":"sure"}`)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: restarting without a supervisor would just stop the platform", w.Code)
 	}
 	if !strings.Contains(w.Body.String(), "重启") {
 		t.Errorf("the refusal must say why: %s", w.Body)
+	}
+}
+
+func TestUpdateApplyRefusesWithoutTheConfirmWord(t *testing.T) {
+	router, _ := newUpdateRouter(t.TempDir(), nil)
+
+	for _, body := range []string{`{"restart":false}`, `{"restart":false,"confirm":""}`, `{"restart":false,"confirm":"yes"}`} {
+		w := doUpdate(router, http.MethodPost, "/api/system/update/apply", body)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("body %s: status = %d, want 400 without confirm=\"sure\": %s", body, w.Code, w.Body)
+		}
+		if !strings.Contains(w.Body.String(), "confirm_required") {
+			t.Errorf("body %s: refusal must say why: %s", body, w.Body)
+		}
+	}
+	// No job must have been started by any of the refused attempts.
+	if job := doUpdate(router, http.MethodGet, "/api/system/update/job", ""); !strings.Contains(job.Body.String(), `"job":null`) {
+		t.Errorf("a refused apply must not create a job, got %s", job.Body)
+	}
+
+	w := doUpdate(router, http.MethodPost, "/api/system/update/apply", `{"restart":false,"confirm":"SURE"}`)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("confirm should be accepted case-insensitively: status = %d body = %s", w.Code, w.Body)
 	}
 }
 

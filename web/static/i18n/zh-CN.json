@@ -3268,7 +3268,10 @@
       "build": "编译",
       "done": "完成",
       "version": "保存版本信息"
-    }
+    },
+    "confirmTitle": "确认执行更新",
+    "confirmBody": "此操作会拉取更新源的最新代码并重新编译，替换当前运行的二进制，过程中不可撤销。请输入 sure 以确认继续：",
+    "confirmOk": "确认更新"
   },
   "settingsBasic": {
     "basicTitle": "基本设置",

@@ -6547,17 +6547,22 @@ func (h *OpenAPIHandler) GetOpenAPISpec(c *gin.Context) {
 				"post": map[string]interface{}{
 					"tags":        []string{"系统更新"},
 					"summary":     "一键更新源码并重编译",
-					"description": "快进到更新源仓库默认分支的最新提交、重新编译二进制并原子换入（旧二进制留作 .prev 以便回滚）。本机改过源码文件或分支已分叉时拒绝执行并点名；roles/skills/tools/agents/bundles/knowledge_base/data/config.yaml 等运维者内容在合并前暂存、合并后放回，被保留的文件列在 keptContent。请求立即返回 job_id，进度用 GET /api/system/update/job 轮询；已有任务在跑时返回 409",
+					"description": "快进到更新源仓库默认分支的最新提交、重新编译二进制并原子换入（旧二进制留作 .prev 以便回滚）。本机改过源码文件或分支已分叉时拒绝执行并点名；roles/skills/tools/agents/bundles/knowledge_base/data/config.yaml 等运维者内容在合并前暂存、合并后放回，被保留的文件列在 keptContent。请求立即返回 job_id，进度用 GET /api/system/update/job 轮询；已有任务在跑时返回 409。必须同时带上 confirm=\"sure\"（大小写不敏感），否则一律拒绝执行，不留任何任务记录",
 					"operationId": "applyUpdate",
 					"requestBody": map[string]interface{}{
 						"content": map[string]interface{}{
 							"application/json": map[string]interface{}{
 								"schema": map[string]interface{}{
-									"type": "object",
+									"type":     "object",
+									"required": []string{"confirm"},
 									"properties": map[string]interface{}{
 										"restart": map[string]interface{}{
 											"type":        "boolean",
 											"description": "更新并构建成功后自动切换到新二进制，需要 canRestart，默认 false",
+										},
+										"confirm": map[string]interface{}{
+											"type":        "string",
+											"description": "二次确认：必须等于 \"sure\"（大小写不敏感）才会真正执行更新，否则返回 400 confirm_required",
 										},
 									},
 								},
@@ -6569,7 +6574,7 @@ func (h *OpenAPIHandler) GetOpenAPISpec(c *gin.Context) {
 							"description": "任务已受理，返回 job_id",
 						},
 						"400": map[string]interface{}{
-							"description": "请求体不合法，或要求重启但本次启动没有装配重启钩子",
+							"description": "请求体不合法；要求重启但本次启动没有装配重启钩子；或缺少/错误的 confirm=\"sure\" 二次确认（reason=confirm_required）",
 						},
 						"409": map[string]interface{}{
 							"description": "已有一次更新在进行中",
