@@ -18,9 +18,10 @@ final class SendOptionsDialog {
         final String aiChannelId;
         final String reasoningMode;
         final String reasoningEffort;
+        final String execDevice;
 
         Result(String instruction, String projectId, String role, CyberStrikeAIClient.AgentMode agentMode,
-               String aiChannelId, String reasoningMode, String reasoningEffort) {
+               String aiChannelId, String reasoningMode, String reasoningEffort, String execDevice) {
             this.instruction = instruction;
             this.projectId = projectId == null ? "" : projectId;
             this.role = role == null ? "" : role;
@@ -28,6 +29,7 @@ final class SendOptionsDialog {
             this.aiChannelId = aiChannelId == null ? "" : aiChannelId;
             this.reasoningMode = reasoningMode == null ? "" : reasoningMode;
             this.reasoningEffort = reasoningEffort == null ? "" : reasoningEffort;
+            this.execDevice = execDevice == null || execDevice.isEmpty() ? "auto" : execDevice;
         }
     }
 
@@ -37,6 +39,7 @@ final class SendOptionsDialog {
     private static String lastChannelId = "";
     private static String lastReasoningMode = "";
     private static String lastReasoningEffort = "";
+    private static String lastExecDevice = "auto";
 
     static Result show(
             Component parent,
@@ -89,6 +92,10 @@ final class SendOptionsDialog {
         JComboBox<CyberStrikeAIClient.ReasoningOption> strengthBox = new JComboBox<>(CyberStrikeAIClient.REASONING_EFFORTS);
         selectReasoningOption(strengthBox, lastReasoningEffort);
 
+        JComboBox<CyberStrikeAIClient.ExecDevice> execBox = new JComboBox<>();
+        execBox.addItem(new CyberStrikeAIClient.ExecDevice("auto", "加载中..."));
+        execBox.setEnabled(false);
+
         // Row 0: labels — 项目 | 角色 | 对话
         gc.gridy = 0;
         gc.weightx = 1.0;
@@ -129,6 +136,19 @@ final class SendOptionsDialog {
         selectors.add(thinkingBox, gc);
         gc.gridx = 2;
         selectors.add(strengthBox, gc);
+
+        // Row 4: label — 执行设备 (spans full width)
+        gc.gridy = 4;
+        gc.gridx = 0;
+        gc.gridwidth = 3;
+        selectors.add(new JLabel("执行设备（VPS 大脑 / 本地节点）"), gc);
+
+        // Row 5: exec-device dropdown (spans full width)
+        gc.gridy = 5;
+        gc.gridx = 0;
+        gc.gridwidth = 3;
+        selectors.add(execBox, gc);
+        gc.gridwidth = 1;
 
         JTextArea editor = new JTextArea(
                 defaultInstruction == null || defaultInstruction.trim().isEmpty()
@@ -177,6 +197,18 @@ final class SendOptionsDialog {
                     channelBox.setEnabled(true);
                 });
             }
+            try {
+                CyberStrikeAIClient.ExecDeviceList devices = client.fetchExecDevices(cfg, token);
+                // Prefer the last local choice; if none, follow the server's active device.
+                String want = (lastExecDevice != null && !lastExecDevice.isEmpty()) ? lastExecDevice : devices.active;
+                SwingUtilities.invokeLater(() -> populateExecDevices(execBox, devices.items, want));
+            } catch (Exception ex) {
+                SwingUtilities.invokeLater(() -> {
+                    execBox.removeAllItems();
+                    execBox.addItem(new CyberStrikeAIClient.ExecDevice("auto", "Auto（优先节点，否则 VPS）"));
+                    execBox.setEnabled(true);
+                });
+            }
         }, "CyberStrikeAI-LoadCatalog");
         loader.start();
 
@@ -200,6 +232,7 @@ final class SendOptionsDialog {
         CyberStrikeAIClient.ChannelOption channel = (CyberStrikeAIClient.ChannelOption) channelBox.getSelectedItem();
         CyberStrikeAIClient.ReasoningOption thinking = (CyberStrikeAIClient.ReasoningOption) thinkingBox.getSelectedItem();
         CyberStrikeAIClient.ReasoningOption strength = (CyberStrikeAIClient.ReasoningOption) strengthBox.getSelectedItem();
+        CyberStrikeAIClient.ExecDevice exec = (CyberStrikeAIClient.ExecDevice) execBox.getSelectedItem();
 
         String instruction = editor.getText();
         if (instruction == null || instruction.trim().isEmpty()) {
@@ -214,9 +247,10 @@ final class SendOptionsDialog {
         lastChannelId = channel != null ? channel.id : "";
         lastReasoningMode = thinking != null ? thinking.id : "";
         lastReasoningEffort = strength != null ? strength.id : "";
+        lastExecDevice = exec != null && !exec.id.isEmpty() ? exec.id : "auto";
 
         return new Result(instruction, lastProjectId, lastRole, agentMode,
-                lastChannelId, lastReasoningMode, lastReasoningEffort);
+                lastChannelId, lastReasoningMode, lastReasoningEffort, lastExecDevice);
     }
 
     private static void populateProjects(JComboBox<CyberStrikeAIClient.ProjectOption> box,
@@ -251,6 +285,26 @@ final class SendOptionsDialog {
         if (selectId == null) selectId = "";
         for (int i = 0; i < box.getItemCount(); i++) {
             CyberStrikeAIClient.ChannelOption item = box.getItemAt(i);
+            if (item != null && selectId.equals(item.id)) {
+                box.setSelectedIndex(i);
+                box.setEnabled(true);
+                return;
+            }
+        }
+        box.setSelectedIndex(0);
+        box.setEnabled(true);
+    }
+
+    private static void populateExecDevices(JComboBox<CyberStrikeAIClient.ExecDevice> box,
+                                            List<CyberStrikeAIClient.ExecDevice> items,
+                                            String selectId) {
+        box.removeAllItems();
+        for (CyberStrikeAIClient.ExecDevice item : items) {
+            box.addItem(item);
+        }
+        if (selectId == null || selectId.isEmpty()) selectId = "auto";
+        for (int i = 0; i < box.getItemCount(); i++) {
+            CyberStrikeAIClient.ExecDevice item = box.getItemAt(i);
             if (item != null && selectId.equals(item.id)) {
                 box.setSelectedIndex(i);
                 box.setEnabled(true);

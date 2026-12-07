@@ -135,6 +135,26 @@ final class CyberStrikeAIClient {
             new ReasoningOption("ultra", "Ultra"),
     };
 
+    /**
+     * Execution device: VPS (brain) or a local execution node.
+     * {@code id} is "auto" / "vps" / node name; this maps to the global
+     * server-side selection via PUT /api/enhanced/exec/select.
+     */
+    static final class ExecDevice {
+        final String id;
+        final String label;
+
+        ExecDevice(String id, String label) {
+            this.id = id == null ? "" : id;
+            this.label = label == null || label.isEmpty() ? (this.id.isEmpty() ? "Auto" : this.id) : label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
     interface StreamListener {
         void onEvent(String type, String message, String rawJson);
         void onError(String message, Exception e);
@@ -347,6 +367,76 @@ final class CyberStrikeAIClient {
             out.add(new ChannelOption(id, label));
         }
         return out;
+    }
+
+    /** Reads the currently-active exec device plus the selectable list. */
+    static final class ExecDeviceList {
+        final String active;
+        final List<ExecDevice> items;
+
+        ExecDeviceList(String active, List<ExecDevice> items) {
+            this.active = active == null || active.isEmpty() ? "auto" : active;
+            this.items = items;
+        }
+    }
+
+    ExecDeviceList fetchExecDevices(Config cfg, String token) throws IOException {
+        String resp = authorizedGet(cfg.baseUrl, token, "/api/enhanced/exec/devices");
+        String active = SimpleJson.extractStringField(resp, "active");
+        List<ExecDevice> out = new ArrayList<>();
+        // Synthetic "auto" always first — prefer a node, else VPS.
+        out.add(new ExecDevice("auto", "Auto（优先节点，否则 VPS）"));
+        for (String obj : SimpleJson.extractObjectArray(resp, "devices")) {
+            String id = SimpleJson.extractStringField(obj, "id");
+            if (id.isEmpty()) continue;
+            String display = SimpleJson.extractStringField(obj, "display_name");
+            boolean online = SimpleJson.extractBooleanField(obj, "online", false);
+            String egress = SimpleJson.extractStringField(obj, "egress");
+            String label = display.isEmpty() ? id : display;
+            if (!"vps".equals(id) && !online) {
+                label = label + " · 离线";
+            }
+            if (!egress.isEmpty()) {
+                label = label + " · " + egress;
+            }
+            out.add(new ExecDevice(id, label));
+        }
+        return new ExecDeviceList(active, out);
+    }
+
+    /** Sets the global active exec device. {@code device} = "auto" / "vps" / node name. */
+    void setExecDevice(Config cfg, String token, String device) throws IOException {
+        String d = device == null ? "" : device.trim();
+        if (d.isEmpty()) d = "auto";
+        String body = "{\"device\":\"" + escapeJson(d) + "\"}";
+        authorizedPut(cfg.baseUrl, token, "/api/enhanced/exec/select", body);
+    }
+
+    private String authorizedPut(String baseUrl, String token, String path, String body) throws IOException {
+        URL url = new URL(baseUrl + path);
+        HttpURLConnection conn = SslTrustAll.open(url, AUTH_CONNECT_TIMEOUT_MS, AUTH_READ_TIMEOUT_MS);
+        try {
+            conn.setRequestMethod("PUT");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String resp = readAll(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            if (code < 200 || code >= 300) {
+                String serverError = SimpleJson.extractStringField(resp, "error");
+                if (!serverError.isEmpty()) {
+                    throw new IOException("PUT " + path + " failed (" + code + "): " + serverError);
+                }
+                throw new IOException("PUT " + path + " failed (" + code + ").");
+            }
+            return resp;
+        } finally {
+            conn.disconnect();
+        }
     }
 
     private String authorizedGet(String baseUrl, String token, String path) throws IOException {

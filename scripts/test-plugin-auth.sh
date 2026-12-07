@@ -15,3 +15,4 @@ find "$BURP_DIR/src/main/java" "$BURP_DIR/src/test/java" -name '*.java' -print0 
   xargs -0 javac --release 11 -encoding UTF-8 -cp "$API_JAR" -d "$TEST_DIR/classes"
 java -Djava.awt.headless=true -cp "$TEST_DIR/classes:$API_JAR" burp.AuthRegressionTest
 java -Djava.awt.headless=true -cp "$TEST_DIR/classes:$API_JAR" burp.ChannelReasoningRegressionTest
+java -Djava.awt.headless=true -cp "$TEST_DIR/classes:$API_JAR" burp.ExecDeviceRegressionTest

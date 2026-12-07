@@ -79,6 +79,17 @@ public class BurpExtender implements IBurpExtender, IContextMenuFactory {
             String effort = options.reasoningEffort.isEmpty() ? "default" : options.reasoningEffort;
             tab.appendProgressToRun(runId, "\n[thinking] mode=" + mode + " effort=" + effort);
         }
+        // Exec device is a GLOBAL server-side setting (per-session needs a core change),
+        // so set it best-effort before streaming; "auto" means leave whatever is active.
+        if (!options.execDevice.isEmpty() && !"auto".equals(options.execDevice)) {
+            try {
+                client.setExecDevice(cfg, token, options.execDevice);
+                tab.appendProgressToRun(runId, "\n[exec-device] " + options.execDevice + " (全局生效)");
+            } catch (Exception ex) {
+                tab.appendProgressToRun(runId, "\n[exec-device] 设置失败: " + ex.getMessage());
+                callbacks.printError("CyberStrikeAI setExecDevice error: " + ex.getMessage());
+            }
+        }
         tab.appendProgressToRun(runId, "\n\n");
 
         client.streamTest(cfg, token, prompt, options.role, options.projectId, options.agentMode,
