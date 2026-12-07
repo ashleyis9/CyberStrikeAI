@@ -122,6 +122,32 @@ async function fetchAIChannels(baseUrl, token, signal) {
   return out;
 }
 
+async function fetchExecDevices(baseUrl, token, signal) {
+  const data = await apiFetch(baseUrl, '/api/enhanced/exec/devices', {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+  });
+  const active = (data && data.active) || 'auto';
+  const list = (data && data.devices) || [];
+  const items = [{ id: 'auto', label: 'Auto (prefer node, else VPS)' }];
+  for (const d of list) {
+    let label = d.display_name || d.id;
+    if (d.id !== 'vps' && !d.online) label += ' · offline';
+    if (d.egress) label += ' · ' + d.egress;
+    items.push({ id: d.id, label });
+  }
+  return { active, items };
+}
+
+async function setExecDevice(baseUrl, token, device, signal) {
+  await apiFetch(baseUrl, '/api/enhanced/exec/select', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ device: device || 'auto' }),
+    signal,
+  });
+}
+
 function extractConversationId(ev) {
   if (!ev || typeof ev !== 'object') return '';
   if (ev.conversationId) return String(ev.conversationId).trim();
