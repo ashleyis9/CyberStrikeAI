@@ -85,15 +85,18 @@ function SettingSelect({ label, ...props }) {
 
 // ExecDeviceSettings 是阶段九"执行设备"选择器: 列 VPS(默认) + 各在线/离线执行节点,
 // 可选执行设备(写后端路由), 并给节点编辑备注名/标签。自成一体(自取数据), 内嵌在模型设置弹层里。
-function ExecDeviceSettings({ disabled }) {
+function ExecDeviceSettings({ disabled, conversationId }) {
     const t = useT();
     const labelId = useId();
-    const devices = useResource(() => api.get('/enhanced/exec/devices'), []);
+    // 有 conversationId 就按会话查/设执行设备(每个对话独立, 不互相覆盖); 新对话/无 id 时走全局。
+    const convQuery = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : '';
+    const devices = useResource(() => api.get(`/enhanced/exec/devices${convQuery}`), [conversationId]);
     const [editing, setEditing] = useState(false);
     const [name, setName] = useState('');
     const [labels, setLabels] = useState('');
     const list = devices.data?.devices || [];
     const active = devices.data?.active || 'auto';
+    const perConversation = Boolean(conversationId);
     const offline = t('chat.execDeviceOffline', null, '离线');
     const options = [
         { value: 'auto', label: t('chat.execDeviceAuto', null, '自动（有节点优先，否则 VPS）') },
@@ -105,7 +108,9 @@ function ExecDeviceSettings({ disabled }) {
     const current = list.find(d => d.id === active);
     const selectDevice = async (value) => {
         try {
-            await api.put('/enhanced/exec/select', { device: value });
+            const body = { device: value };
+            if (conversationId) body.conversation_id = conversationId;
+            await api.put('/enhanced/exec/select', body);
             await devices.reload({ silent: true });
         } catch (e) { toastError(e); }
     };
@@ -140,6 +145,17 @@ function ExecDeviceSettings({ disabled }) {
                 loading={devices.loading}
                 disabled={disabled || devices.loading || Boolean(devices.error)}
             />
+            <span className="chat-exec-device-scope">
+                {perConversation
+                    ? t('chat.execDeviceScopeConv', null, '仅本对话')
+                    : t('chat.execDeviceScopeGlobal', null, '全局默认')}
+                {current?.egress ? ' · ' + t('chat.execDeviceEgress', null, '出口') + ': ' + current.egress : ''}
+            </span>
+            {current?.egress?.startsWith('tun2socks') && (
+                <span className="chat-exec-device-warn">
+                    {t('chat.execDeviceTun2socksHint', null, 'tun2socks 全局出口：原始 SYN 扫描（nmap -sS）会退化成 connect 扫描语义，且有性能代价。要全保真（扫描语义不变）请改用 VPN 整机出口。')}
+                </span>
+            )}
             <ErrorBanner error={devices.error} onRetry={() => devices.reload()} />
             {active !== 'auto' && active !== 'vps' && !editing && (
                 <Button theme="borderless" type="tertiary" size="small" disabled={disabled} onClick={startEdit}>
@@ -164,7 +180,7 @@ function ExecDeviceSettings({ disabled }) {
     );
 }
 
-export function ModelSettings({ model, busy, canReadConfig }) {
+export function ModelSettings({ model, busy, canReadConfig, conversationId }) {
     const t = useT();
     const channelLabelId = useId();
     const pickerRef = useRef(null);
@@ -269,7 +285,7 @@ export function ModelSettings({ model, busy, canReadConfig }) {
                     {t('chat.reasoningOverrideBlocked', null, '此通道使用系统设置中的推理强度。')}
                 </Text>
             )}
-            <ExecDeviceSettings disabled={busy} />
+            <ExecDeviceSettings disabled={busy} conversationId={conversationId} />
         </div>
     );
 }

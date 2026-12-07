@@ -603,3 +603,12 @@
 .chat-exec-device-edit .semi-input-wrapper {
     flex: 1 1 140px;
 }
+.chat-exec-device-scope {
+    font-size: 11px;
+    color: var(--semi-color-text-2);
+}
+.chat-exec-device-warn {
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--semi-color-warning);
+}

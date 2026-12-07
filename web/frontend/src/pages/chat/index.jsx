@@ -725,6 +725,7 @@ export default function Page() {
                         roleDisabled={!roleResolved}
                         model={model}
                         canReadConfig={canReadConfig}
+                        conversationId={conversationId}
                         onOpenHitl={canReadHitl ? () => setHitlOpen(true) : undefined}
                         attachments={attachments}
                         onPickFiles={uploadFiles}

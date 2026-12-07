@@ -34,6 +34,7 @@ export default function Composer({
     roleDisabled,
     model,
     canReadConfig,
+    conversationId,
     onOpenHitl,
     attachments,
     onPickFiles,
@@ -291,7 +292,7 @@ export default function Composer({
                                 position="topRight"
                                 className="chat-model-popover"
                                 condition={!busy}
-                                content={<ModelSettings model={model} busy={busy || blocked} canReadConfig={canReadConfig} />}
+                                content={<ModelSettings model={model} busy={busy || blocked} canReadConfig={canReadConfig} conversationId={conversationId} />}
                             >
                                 <Button
                                     theme="borderless"
