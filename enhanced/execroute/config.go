@@ -16,6 +16,8 @@ type Config struct {
 	StoreFile string `yaml:"store_file,omitempty"`
 	// DefaultActive 启动时默认选中的执行设备(auto/vps/<节点名>)。默认 auto(不约束)。
 	DefaultActive string `yaml:"default_active,omitempty"`
+	// TrustAuditFile VPS 侧 trust 审计日志(JSONL)。默认 enhanced/config/exec_trust_audit.log。
+	TrustAuditFile string `yaml:"trust_audit_file,omitempty"`
 }
 
 // Load 从 baseDir/enhanced/config/exec_router.yaml 读配置; 不存在返回 found=false + 默认值。
@@ -61,5 +63,10 @@ func NewFromConfig(baseDir string, cfg Config) (*Router, error) {
 	}
 	r := NewRouter(cfg.RelayAdminURL, store)
 	r.SetActive(cfg.DefaultActive)
+	auditPath := cfg.TrustAuditFile
+	if auditPath == "" {
+		auditPath = filepath.Join(baseDir, "enhanced", "config", "exec_trust_audit.log")
+	}
+	r.SetTrustAuditor(auditPath)
 	return r, nil
 }

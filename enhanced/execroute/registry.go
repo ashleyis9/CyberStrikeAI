@@ -12,14 +12,28 @@ import (
 // nodeWire 是 relay admin API /nodes 返回的节点结构(与 tunnel.NodeInfo 的 JSON 对齐,
 // 这里独立定义以免 server 二进制依赖 execnode/tunnel/yamux)。
 type nodeWire struct {
-	Name     string    `json:"name"`
-	OS       string    `json:"os"`
-	Arch     string    `json:"arch"`
-	Hostname string    `json:"hostname"`
-	Version  string    `json:"version"`
-	Tools    []string  `json:"tools"`
-	Egress   string    `json:"egress"`
-	LastSeen time.Time `json:"last_seen"`
+	Name          string     `json:"name"`
+	Fingerprint   string     `json:"fingerprint"`
+	OS            string     `json:"os"`
+	Arch          string     `json:"arch"`
+	Hostname      string     `json:"hostname"`
+	Version       string     `json:"version"`
+	Tools         []string   `json:"tools"`
+	Egress        string     `json:"egress"`
+	TrustEligible bool       `json:"trust_eligible"`
+	Trust         *trustWire `json:"trust"`
+	LastSeen      time.Time  `json:"last_seen"`
+}
+
+// trustWire 与 tunnel.TrustState 的 JSON 对齐(时间戳为 unix 毫秒)。
+type trustWire struct {
+	Trusted   bool   `json:"trusted"`
+	Eligible  bool   `json:"eligible"`
+	Since     int64  `json:"since"`
+	ExpiresAt int64  `json:"expires_at"`
+	Actor     string `json:"actor"`
+	Session   string `json:"session"`
+	Reason    string `json:"reason"`
 }
 
 type nodesResponse struct {
@@ -31,10 +45,10 @@ type registry struct {
 	adminURL string
 	client   *http.Client
 
-	mu        sync.Mutex
-	cache     map[string]nodeWire
-	cachedAt  time.Time
-	cacheTTL  time.Duration
+	mu       sync.Mutex
+	cache    map[string]nodeWire
+	cachedAt time.Time
+	cacheTTL time.Duration
 }
 
 func newRegistry(adminURL string) *registry {
@@ -71,6 +85,13 @@ func (r *registry) fetch(ctx context.Context) map[string]nodeWire {
 	r.cache = nodes
 	r.cachedAt = time.Now()
 	return nodes
+}
+
+// invalidate 使缓存立即失效, 下次 fetch 强制回源(trust 变更后调用)。
+func (r *registry) invalidate() {
+	r.mu.Lock()
+	r.cachedAt = time.Time{}
+	r.mu.Unlock()
 }
 
 func (r *registry) doFetch(ctx context.Context) (map[string]nodeWire, error) {

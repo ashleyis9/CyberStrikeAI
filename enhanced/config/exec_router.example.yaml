@@ -16,3 +16,9 @@ store_file: "enhanced/config/exec_devices.json"
 #   vps   = 只用 VPS 内建, 禁所有节点工具
 #   <节点名> = 优先该节点 (禁其它节点工具; 非独占模式仍允许 VPS 内建兜底)
 default_active: "auto"
+
+# VPS 侧 trust 审计日志(JSONL): 每次经对话指令下发的 trust 开关都记一行
+# (谁触发 actor / 哪会话 session / 何时 / 作用于哪个节点 / 成败)。
+# 默认 enhanced/config/exec_trust_audit.log。节点侧也各有一份审计(见 runner 配置),
+# 两端对照即可完整复盘"谁在何时把哪个节点放开、随后在该节点上执行了什么"。
+# trust_audit_file: "enhanced/config/exec_trust_audit.log"

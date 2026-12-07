@@ -96,7 +96,9 @@ func (s *Server) handleConnect(ctx context.Context, conn net.Conn) {
 	}
 }
 
-// ServeAdmin 在 loopback 上提供只读节点列表 API。
+// ServeAdmin 在 loopback 上提供节点列表 API + trust 指令下发(阶段十)。
+// 仅监听 loopback, 且 VPS 侧 execroute 只在用户经对话指令发起时才调用 trust 接口
+// (HITL): relay/execroute 内部没有任何自动循环会调它, 节点侧也无法自己触发。
 func (s *Server) ServeAdmin(ctx context.Context, addr string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/nodes", func(w http.ResponseWriter, r *http.Request) {
@@ -104,6 +106,42 @@ func (s *Server) ServeAdmin(ctx context.Context, addr string) error {
 		sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"nodes": nodes})
+	})
+	// POST /trust  body: {"node":"<编号>","action":"on|off","actor":"...","session":"...","ttl_seconds":N}
+	// 下发 trust 指令并等待节点应答, 返回节点执行后的最新状态。
+	mux.HandleFunc("/trust", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "仅支持 POST", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			Node       string `json:"node"`
+			Action     string `json:"action"`
+			Actor      string `json:"actor"`
+			Session    string `json:"session"`
+			TTLSeconds int    `json:"ttl_seconds"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Node == "" {
+			http.Error(w, "请求体需为 {node, action, ...}", http.StatusBadRequest)
+			return
+		}
+		if body.Action != "on" && body.Action != "off" {
+			http.Error(w, "action 需为 on|off", http.StatusBadRequest)
+			return
+		}
+		st, err := s.R.SendTrust(body.Node, tunnel.TrustCmd{
+			Action:     body.Action,
+			Actor:      body.Actor,
+			Session:    body.Session,
+			TTLSeconds: body.TTLSeconds,
+		}, 8*time.Second)
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error(), "state": st})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "state": st})
 	})
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {

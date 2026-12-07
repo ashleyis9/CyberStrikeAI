@@ -33,6 +33,15 @@ type Device struct {
 	Tools       []string  `json:"tools,omitempty"`
 	Labels      []string  `json:"labels,omitempty"`
 	LastSeen    time.Time `json:"last_seen,omitempty"`
+
+	// --- 阶段十: 节点权限(trust)状态 ---
+	Fingerprint    string `json:"fingerprint,omitempty"`      // 证书 SHA-256 指纹(抗冒充的加密身份)
+	TrustEligible  bool   `json:"trust_eligible"`             // 是否允许被远程 trust
+	Trusted        bool   `json:"trusted"`                    // 当前是否处于全权限模式
+	TrustSince     int64  `json:"trust_since,omitempty"`      // 本次 trusted 起始(unix ms)
+	TrustExpiresAt int64  `json:"trust_expires_at,omitempty"` // 自动回落时间(unix ms; 0=不自动回落)
+	TrustActor     string `json:"trust_actor,omitempty"`      // 触发 trust 的用户
+	TrustSession   string `json:"trust_session,omitempty"`    // 触发时的会话
 }
 
 // Router 持有设备注册表来源、备注名存储与当前选中设备。
@@ -47,6 +56,9 @@ type Router struct {
 
 	// knownNodes 缓存最近一次注册表看到的节点名集合, 供授权器快速判定。
 	knownNodes atomic.Value // map[string]bool
+
+	// trustAudit VPS 侧 trust 审计(谁/哪会话/何时下发 trust 指令); nil=不落盘。
+	trustAudit *trustAuditor
 }
 
 // NewRouter 创建路由层。adminURL 为 relay loopback admin(如 http://127.0.0.1:7900); 空=无节点源。
@@ -59,6 +71,13 @@ func NewRouter(adminURL string, store *Store) *Router {
 	}
 	r.knownNodes.Store(map[string]bool{})
 	return r
+}
+
+// SetTrustAuditor 设置 VPS 侧 trust 审计落地(JSONL 文件路径)。
+func (r *Router) SetTrustAuditor(path string) {
+	if path != "" {
+		r.trustAudit = newTrustAuditor(path)
+	}
 }
 
 // SetActive 设置当前选中的执行设备。
@@ -145,6 +164,17 @@ func (r *Router) Devices(ctx context.Context) []Device {
 			ID: name, Kind: "node", DisplayName: name, Online: true,
 			OS: w.OS, Arch: w.Arch, Hostname: w.Hostname, Version: w.Version,
 			Egress: w.Egress, Tools: w.Tools, LastSeen: w.LastSeen,
+			Fingerprint: w.Fingerprint, TrustEligible: w.TrustEligible,
+		}
+		if w.Trust != nil {
+			d.Trusted = w.Trust.Trusted
+			d.TrustSince = w.Trust.Since
+			d.TrustExpiresAt = w.Trust.ExpiresAt
+			d.TrustActor = w.Trust.Actor
+			d.TrustSession = w.Trust.Session
+			if w.Trust.Eligible {
+				d.TrustEligible = true
+			}
 		}
 		if m, ok := meta[name]; ok {
 			if m.DisplayName != "" {

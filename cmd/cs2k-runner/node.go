@@ -11,9 +11,10 @@ import (
 	"syscall"
 
 	"cyberstrike-ai/enhanced/execnode/egress"
-	"cyberstrike-ai/enhanced/execnode/provision"
 	"cyberstrike-ai/enhanced/execnode/node"
+	"cyberstrike-ai/enhanced/execnode/provision"
 	"cyberstrike-ai/enhanced/execnode/toolspec"
+	"cyberstrike-ai/enhanced/execnode/trust"
 	"cyberstrike-ai/enhanced/execnode/tunnel"
 	"cyberstrike-ai/enhanced/sandbox"
 )
@@ -60,6 +61,21 @@ func cmdNode(argv []string) error {
 	// 缺工具自动安装 (切片4): 默认关闭; 启用则启动时 preflight。
 	prov := provision.New(cfg.Provision, nil)
 
+	// 逐主机权限开关 (阶段十): 默认锁死, 可被用户经对话指令远程 trust_on 开启全权限。
+	auditPath := cfg.TrustAuditFile
+	if auditPath == "" {
+		auditPath = "cs2k-trust-audit.log"
+	}
+	auditor, auderr := trust.NewFileAuditor(auditPath, func(e trust.Event) {
+		log.Printf("[trust-audit] action=%s allowed=%v actor=%s session=%s exit=%d %s %s",
+			e.Action, e.Allowed, e.Actor, e.Session, e.ExitCode, e.Command, e.Detail)
+	})
+	if auderr != nil {
+		log.Printf("trust 审计文件打开失败(仅日志, 不落盘): %v", auderr)
+	}
+	defer auditor.Close()
+	trustMgr := trust.New(cfg.Name, cfg.Trust, auditor)
+
 	n, err := node.New(node.Options{
 		Name:           cfg.Name,
 		Manifest:       manifest,
@@ -67,10 +83,13 @@ func cmdNode(argv []string) error {
 		Egress:         egressMgr,
 		Provisioner:    prov,
 		DefaultTimeout: cfg.defaultTimeout(),
+		Trust:          trustMgr,
 	})
 	if err != nil {
 		return err
 	}
+	trustPush := make(chan tunnel.TrustState, 8)
+	n.WireTrustPush(trustPush)
 	if prov.Enabled() {
 		for _, line := range prov.Preflight(context.Background(), manifest) {
 			log.Printf("preflight %s", line)
@@ -97,13 +116,15 @@ func cmdNode(argv []string) error {
 	defer stop()
 
 	nc := tunnel.NodeConfig{
-		RelayAddr:  cfg.RelayAddr,
-		ServerName: cfg.ServerName,
-		TLS:        tunnel.TLSFiles{CAFile: cfg.TLS.CA, CertFile: cfg.TLS.Cert, KeyFile: cfg.TLS.Key},
-		Hello:      n.Hello(),
-		Handler:    n.Handle,
-		LogOutput:  logOut,
-		OnConnect:  func() { log.Printf("已连上 relay %s, 暴露工具 %v", cfg.RelayAddr, manifest.ToolNames()) },
+		RelayAddr:    cfg.RelayAddr,
+		ServerName:   cfg.ServerName,
+		TLS:          tunnel.TLSFiles{CAFile: cfg.TLS.CA, CertFile: cfg.TLS.Cert, KeyFile: cfg.TLS.Key},
+		Hello:        n.Hello(),
+		Handler:      n.Handle,
+		TrustHandler: n.TrustHandler,
+		TrustPush:    trustPush,
+		LogOutput:    logOut,
+		OnConnect:    func() { log.Printf("已连上 relay %s, 暴露工具 %v", cfg.RelayAddr, manifest.ToolNames()) },
 		OnDisconnect: func(err error) {
 			if err != nil && ctx.Err() == nil {
 				log.Printf("与 relay 断开: %v (将重连)", err)

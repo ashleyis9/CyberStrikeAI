@@ -7,6 +7,7 @@ import (
 
 	"cyberstrike-ai/enhanced/execnode/egress"
 	"cyberstrike-ai/enhanced/execnode/provision"
+	"cyberstrike-ai/enhanced/execnode/trust"
 
 	"gopkg.in/yaml.v3"
 )
@@ -44,6 +45,12 @@ type RunnerConfig struct {
 
 	// Provision 缺工具自动安装 (切片4): 默认关闭。
 	Provision provision.Config `yaml:"provision,omitempty"`
+
+	// Trust 逐主机权限开关 (阶段十): 默认锁死, 可被用户经对话指令 trust_on 开启全权限。
+	// 省略整段 = 默认 eligible(可被远程 trust) + 暴露受门控的 shell 工具 + 无自动回落。
+	Trust trust.Config `yaml:"trust,omitempty"`
+	// TrustAuditFile trust 审计日志文件 (JSONL)。空 = cs2k-trust-audit.log。
+	TrustAuditFile string `yaml:"trust_audit_file,omitempty"`
 }
 
 func loadRunnerConfig(path string) (*RunnerConfig, error) {

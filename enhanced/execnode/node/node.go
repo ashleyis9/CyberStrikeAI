@@ -14,6 +14,7 @@ import (
 	"cyberstrike-ai/enhanced/execnode/egress"
 	"cyberstrike-ai/enhanced/execnode/provision"
 	"cyberstrike-ai/enhanced/execnode/toolspec"
+	"cyberstrike-ai/enhanced/execnode/trust"
 	"cyberstrike-ai/enhanced/execnode/tunnel"
 	"cyberstrike-ai/enhanced/sandbox"
 
@@ -41,12 +42,15 @@ type Options struct {
 	DefaultTimeout time.Duration
 	// Version runner 版本。
 	Version string
+	// Trust 逐主机权限开关管理器(阶段十; nil=该节点不支持 trust, 永远锁死)。
+	Trust *trust.Manager
 }
 
 // Node 封装一个已就绪的工具服务。
 type Node struct {
 	opts   Options
 	server *mcp.Server
+	trust  *trust.Manager
 }
 
 // New 构造节点工具服务并把清单里的工具注册进 MCP server。
@@ -60,7 +64,7 @@ func New(opts Options) (*Node, error) {
 	if opts.DefaultTimeout <= 0 {
 		opts.DefaultTimeout = 5 * time.Minute
 	}
-	n := &Node{opts: opts}
+	n := &Node{opts: opts, trust: opts.Trust}
 	srv := mcp.NewServer(&mcp.Implementation{Name: serverName, Version: serverVersion}, nil)
 	for i := range opts.Manifest.Tools {
 		t := opts.Manifest.Tools[i] // 拷贝, 供闭包捕获
@@ -70,6 +74,7 @@ func New(opts Options) (*Node, error) {
 			InputSchema: t.InputSchema(),
 		}, n.makeHandler(t))
 	}
+	n.registerTrustShell(srv)
 	n.server = srv
 	return n, nil
 }
@@ -85,15 +90,30 @@ func (n *Node) Hello() tunnel.Hello {
 	if n.opts.Egress != nil {
 		egressSummary = n.opts.Egress.Summary()
 	}
-	return tunnel.Hello{
+	h := tunnel.Hello{
 		Name:     n.opts.Name,
 		OS:       runtime.GOOS,
 		Arch:     runtime.GOARCH,
 		Hostname: host,
 		Version:  v,
-		Tools:    n.opts.Manifest.ToolNames(),
+		Tools:    n.toolNames(),
 		Egress:   egressSummary,
 	}
+	if n.trust != nil {
+		h.TrustEligible = n.trust.Eligible()
+		st := trustStateToWire(n.trust.State())
+		h.Trust = &st
+	}
+	return h
+}
+
+// toolNames 返回对外暴露的工具名(白名单工具 + 若启用的受 trust 门控 shell 工具)。
+func (n *Node) toolNames() []string {
+	names := n.opts.Manifest.ToolNames()
+	if n.trust != nil && n.trust.ShellEnabled() {
+		names = append(append([]string{}, names...), n.trust.ShellToolName())
+	}
+	return names
 }
 
 // Handle 是传给 tunnel.NodeConfig.Handler 的 StreamHandler:

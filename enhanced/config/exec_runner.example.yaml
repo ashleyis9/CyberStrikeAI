@@ -93,3 +93,37 @@ provision:
   #   require: true                        # true(默认)=不过就 fail-closed 拒绝启动; false=只告警放行
   #   # probe_cmd: "curl -fsS {{url}}"     # 仅 vpn/tun2socks: 在沙箱里取出口 IP 的命令({{url}} 占位), 默认 curl
   #   # timeout_seconds: 15
+
+# ============================================================================
+# 逐主机权限开关 (trust, 阶段十) —— 全部可选, 省略整段即用安全默认。
+# ============================================================================
+# 默认: 节点处于**锁死模式**(只跑白名单工具, 无裸 shell, 全程沙箱, 隧道只出不入,
+#       被黑也驱动不了 VPS、越不出白名单)。用户在对话窗口输入
+#         @<节点编号> trust_on
+#       才把该节点提升为**全权限模式**(允许本机裸 shell / 任意命令, 用于渗透拟真);
+#         @<节点编号> trust_off
+#       回落锁死。节点编号 = 本节点的证书 CN(= name), 寻址用, 稳定不可改。
+#
+# 安全铁律(本段配置相关):
+#   - trust 只能由用户经对话指令发起(HITL), 节点作为 MCP server 无法给自己授 trust。
+#   - 隧道仍只出不入; 被 trust 的节点一旦被黑, 仍然驱动不了 VPS(反向过滤不受 trust 影响)。
+#   - 重启即回落: trust 只在内存, 节点重启/重连后恢复锁死。
+#
+# trust:
+#   # 运营者一票否决: false = 本机永远锁死, 任何远程 trust_on 都被拒绝(默认 true)。
+#   remotely_toggleable: true
+#   # 可选超时自动回落(更安全): trust_on 后 N 秒自动 trust_off; 0 = 不自动回落。
+#   default_ttl_seconds: 0
+#   # trust 单次最长有效期(秒); 显式/默认 ttl 都会被夹到此值; 0 = 不设上限。
+#   max_duration_seconds: 0
+#   shell:
+#     enabled: true          # 是否暴露受 trust 门控的裸 shell 工具(默认 true)
+#     name: "shell"          # 工具名(节点命名空间下 = <编号>::shell)
+#     # command: ["/bin/sh", "-c"]   # 执行前缀; Windows 默认 ["cmd","/c"]
+#     # work_dir: ""         # 命令工作目录; 空 = runner 进程当前目录(全主机视角)
+#     timeout_seconds: 600   # 单条命令墙钟超时
+#     max_output_bytes: 1048576
+#
+# trust 审计日志(JSONL): 每次 trust_on/off/expire + trusted 期间执行的每条裸命令都记一行。
+# 空 = cs2k-trust-audit.log(runner 工作目录)。
+# trust_audit_file: "cs2k-trust-audit.log"

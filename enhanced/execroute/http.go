@@ -56,6 +56,33 @@ func (r *Router) RegisterRoutes(rg gin.IRouter) {
 			"conversation_id": conv,
 		})
 	})
+	// POST /enhanced/exec/trust  逐主机权限开关(阶段十)
+	// body: {"device":"<节点编号>","action":"on|off","ttl_seconds":N,"conversation_id":"..."}
+	// 只由用户经对话指令发起(HITL): 前端在对话窗口解析 `@<编号> trust_on/off` 后调本接口。
+	// actor 取自登录会话; 节点侧作为 MCP server 无法自己触发 trust, VPS 也不会自动调它。
+	rg.POST("/enhanced/exec/trust", func(c *gin.Context) {
+		var body struct {
+			Device         string `json:"device"`
+			Action         string `json:"action"`
+			TTLSeconds     int    `json:"ttl_seconds"`
+			ConversationID string `json:"conversation_id"`
+		}
+		if err := c.ShouldBindJSON(&body); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请求体需为 {device, action, ...}"})
+			return
+		}
+		// actor = 登录用户(security.ContextUserIDKey = "authUserID", 由鉴权中间件写入)。
+		actor := c.GetString("authUserID")
+		if actor == "" {
+			actor = "unknown"
+		}
+		res, err := r.Trust(c.Request.Context(), body.Device, body.Action, actor, body.ConversationID, body.TTLSeconds)
+		if err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"ok": false, "error": err.Error(), "result": res})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true, "result": res})
+	})
 	rg.PUT("/enhanced/exec/select", func(c *gin.Context) {
 		// conversation_id 给出时按会话设置(该对话独立选设备, 不动全局); 否则设全局默认。
 		var body struct {
