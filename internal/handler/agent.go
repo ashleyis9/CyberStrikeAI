@@ -390,7 +390,8 @@ type ChatAttachment struct {
 type ChatReasoningRequest struct {
 	// Mode: default（跟随系统）| off | on | auto
 	Mode string `json:"mode,omitempty"`
-	// Effort: low | medium | high | max | xhigh（原样下发；不同网关最高档命名不同）。空表示不指定。
+	// Effort: minimal | low | medium | high | xhigh | max | ultra（原样下发；不同网关最高档命名不同，
+	// xhigh/max/ultra 为扩展档位，网关/模型不支持时通常被直接忽略）。空表示不指定。
 	Effort string `json:"effort,omitempty"`
 }
 

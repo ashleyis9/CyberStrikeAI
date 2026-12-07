@@ -155,7 +155,7 @@ func effectiveEffort(sr *config.OpenAIReasoningConfig, client *ClientIntent, all
 func normalizeEffort(s string) string {
 	e := strings.ToLower(strings.TrimSpace(s))
 	switch e {
-	case "low", "medium", "high", "max", "xhigh":
+	case "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
 		return e
 	default:
 		return ""
@@ -186,6 +186,8 @@ func resolveWireProfile(oa *config.OpenAIConfig, sr *config.OpenAIReasoningConfi
 }
 
 func effortStringForAPI(e string) string {
-	// 原样透传：OpenAI 官方多为 xhigh，部分兼容网关为 max，由配置/对话 effort 选择。
+	// 原样透传：OpenAI 官方多为 minimal|low|medium|high，部分网关另支持 xhigh/max/ultra 等扩展档位。
+	// ultra 不是任何已知官方 API 的标准值，是否生效完全取决于目标网关/模型是否认得这个字符串；
+	// 不认得的网关通常直接忽略该字段（如实告知用户，不保证一定生效）。
 	return strings.ToLower(strings.TrimSpace(e))
 }

@@ -645,8 +645,8 @@ for (const width of [1440, 390]) {
             await expect(popover.getByRole('combobox')).toHaveCount(1);
             await slider.focus();
             await slider.press('Home');
-            for (let index = 0; index < 3; index++) await slider.press('ArrowRight');
-            await expect(slider).toHaveAttribute('aria-valuenow', '3');
+            for (let index = 0; index < 4; index++) await slider.press('ArrowRight');
+            await expect(slider).toHaveAttribute('aria-valuenow', '4');
             await expect(slider).toHaveAttribute('aria-valuetext', label('chat.reasoningEffortLabels.high'));
             await expect(popover.getByRole('status')).toHaveText(label('chat.reasoningEffortLabels.high'));
             await expect(composer.locator('.chat-composer-effort')).toHaveText(label('chat.reasoningEffortLabels.high'));
@@ -719,7 +719,7 @@ for (const width of [1440, 390]) {
             await slider.press('End');
             await slider.press('ArrowLeft');
             await expect(picker).not.toHaveClass(/is-max/);
-            await expect(strength).toHaveText(label('chat.reasoningEffortLabels.xhigh'));
+            await expect(strength).toHaveText(label('chat.reasoningEffortLabels.max'));
             await expect(track).toHaveCSS('animation-name', 'none');
             await slider.press('Escape');
             await expect(popover).not.toBeVisible();
