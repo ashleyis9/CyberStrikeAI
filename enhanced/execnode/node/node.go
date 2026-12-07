@@ -1,0 +1,175 @@
+// Package node 实现执行节点的工具服务: 把白名单清单(toolspec)变成一个 MCP server,
+// 每个工具调用经 enhanced/sandbox 隔离执行。节点通过 tunnel 反向拨出到 VPS relay,
+// relay 开过来的每条数据流都跑一个本 server 会话。
+package node
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"runtime"
+	"strings"
+	"time"
+
+	"cyberstrike-ai/enhanced/execnode/toolspec"
+	"cyberstrike-ai/enhanced/execnode/tunnel"
+	"cyberstrike-ai/enhanced/sandbox"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	serverName    = "cs2k-node"
+	serverVersion = "0.9.0"
+)
+
+// Options 配置节点工具服务。
+type Options struct {
+	// Name 节点名(展示用; 真实身份以 mTLS 证书 CN 为准)。
+	Name string
+	// Manifest 白名单工具清单。
+	Manifest *toolspec.Manifest
+	// Sandbox 执行后端(阶段四沙箱)。
+	Sandbox *sandbox.Sandbox
+	// EgressSummary 出口模式摘要(切片3填充, 当前为空=direct)。
+	EgressSummary string
+	// DefaultTimeout 工具默认超时(清单未指定时)。
+	DefaultTimeout time.Duration
+	// Version runner 版本。
+	Version string
+}
+
+// Node 封装一个已就绪的工具服务。
+type Node struct {
+	opts   Options
+	server *mcp.Server
+}
+
+// New 构造节点工具服务并把清单里的工具注册进 MCP server。
+func New(opts Options) (*Node, error) {
+	if opts.Manifest == nil {
+		return nil, fmt.Errorf("缺少工具清单")
+	}
+	if opts.Sandbox == nil {
+		return nil, fmt.Errorf("缺少沙箱执行后端")
+	}
+	if opts.DefaultTimeout <= 0 {
+		opts.DefaultTimeout = 5 * time.Minute
+	}
+	n := &Node{opts: opts}
+	srv := mcp.NewServer(&mcp.Implementation{Name: serverName, Version: serverVersion}, nil)
+	for i := range opts.Manifest.Tools {
+		t := opts.Manifest.Tools[i] // 拷贝, 供闭包捕获
+		srv.AddTool(&mcp.Tool{
+			Name:        t.Name,
+			Description: t.Description,
+			InputSchema: t.InputSchema(),
+		}, n.makeHandler(t))
+	}
+	n.server = srv
+	return n, nil
+}
+
+// Hello 返回上报给 relay 的身份与能力。
+func (n *Node) Hello() tunnel.Hello {
+	v := n.opts.Version
+	if v == "" {
+		v = serverVersion
+	}
+	host, _ := osHostname()
+	return tunnel.Hello{
+		Name:     n.opts.Name,
+		OS:       runtime.GOOS,
+		Arch:     runtime.GOARCH,
+		Hostname: host,
+		Version:  v,
+		Tools:    n.opts.Manifest.ToolNames(),
+		Egress:   n.opts.EgressSummary,
+	}
+}
+
+// Handle 是传给 tunnel.NodeConfig.Handler 的 StreamHandler:
+// 在一条数据流上跑一个 MCP server 会话, 阻塞到会话结束。
+func (n *Node) Handle(ctx context.Context, stream net.Conn) {
+	t := &mcp.IOTransport{Reader: stream, Writer: stream}
+	_ = n.server.Run(ctx, t)
+}
+
+// makeHandler 为一个工具生成 MCP 处理器: 解析参数 → 组装 argv → 沙箱执行 → 回结果。
+func (n *Node) makeHandler(t toolspec.Tool) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		args, err := decodeArgs(req)
+		if err != nil {
+			return errResult(fmt.Sprintf("参数解析失败: %v", err)), nil
+		}
+		argv, err := t.BuildArgs(args)
+		if err != nil {
+			return errResult(fmt.Sprintf("参数不合法: %v", err)), nil
+		}
+		timeout := n.opts.DefaultTimeout
+		if t.TimeoutSeconds > 0 {
+			timeout = time.Duration(t.TimeoutSeconds) * time.Second
+		}
+		spec := sandbox.Spec{
+			Cmd:     t.Cmd,
+			Args:    argv,
+			Timeout: timeout,
+			Network: t.NetworkEnabled(),
+			Image:   t.Image,
+		}
+		res, runErr := n.opts.Sandbox.Run(ctx, spec)
+		if runErr != nil {
+			return errResult(fmt.Sprintf("沙箱执行失败: %v", runErr)), nil
+		}
+		return toolResult(t.Name, spec, res), nil
+	}
+}
+
+// decodeArgs 从 CallToolRequest 取参数 map。
+func decodeArgs(req *mcp.CallToolRequest) (map[string]any, error) {
+	out := map[string]any{}
+	if req == nil || req.Params == nil || len(req.Params.Arguments) == 0 {
+		return out, nil
+	}
+	if err := jsonUnmarshal(req.Params.Arguments, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// toolResult 把沙箱结果组装成 MCP 文本结果。
+func toolResult(name string, spec sandbox.Spec, res sandbox.Result) *mcp.CallToolResult {
+	var b strings.Builder
+	fmt.Fprintf(&b, "$ %s %s\n", spec.Cmd, strings.Join(spec.Args, " "))
+	fmt.Fprintf(&b, "[后端=%s 退出码=%d 用时=%s", res.Backend, res.ExitCode, res.Duration.Round(time.Millisecond))
+	if res.TimedOut {
+		b.WriteString(" 超时")
+	}
+	if res.Truncated {
+		b.WriteString(" 输出被截断")
+	}
+	b.WriteString("]\n")
+	if res.Stdout != "" {
+		b.WriteString("--- stdout ---\n")
+		b.WriteString(res.Stdout)
+		if !strings.HasSuffix(res.Stdout, "\n") {
+			b.WriteByte('\n')
+		}
+	}
+	if res.Stderr != "" {
+		b.WriteString("--- stderr ---\n")
+		b.WriteString(res.Stderr)
+	}
+	isErr := res.ExitCode != 0 || res.TimedOut
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: b.String()}},
+		IsError: isErr,
+	}
+}
+
+func errResult(msg string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: msg}},
+		IsError: true,
+	}
+}

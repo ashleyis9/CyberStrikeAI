@@ -1,0 +1,29 @@
+# cs2k-runner node 配置样例 (放在本地执行节点上)
+#
+#   cs2k-runner node --config exec_runner.yaml
+#
+# 节点**只出站**拨到 relay 的公网 mTLS 端口, 本机零入站监听口。
+
+# 节点展示名。真实身份以 mTLS 证书 CN 为准 (见下方 tls.cert 的 CN), 二者建议一致。
+name: node_home
+
+# VPS 上 relay 的公网地址。
+relay_addr: "vps.example.com:7443"
+# 校验 relay 服务端证书用的名字 (relay 证书的 SAN/CN)。省略则用 relay_addr 的主机名。
+server_name: "vps.example.com"
+
+# mTLS 证书材料 (由 cs2k-runner gen-ca / gen-cert 生成)。
+tls:
+  ca: "./pki/ca.crt"          # 签发双方证书的红队自建 CA
+  cert: "./pki/node_home.crt" # 本节点证书 (CN=node_home)
+  key: "./pki/node_home.key"  # 本节点私钥
+
+# 白名单工具清单 (见 exec_tools.example.yaml)。
+tools_file: "./exec_tools.yaml"
+
+# 执行后端 (阶段四沙箱) 策略。渗透工具默认允许网络。
+sandbox:
+  prefer_process: false          # true=即使有 Docker 也用进程后端 (调试/无 Docker 环境)
+  allow_process_fallback: true   # Docker 不可用时回退进程后端
+  default_image: ""              # Docker 默认镜像 (空=沙箱默认; 建议用预装工具集镜像, 见切片4)
+  default_timeout_seconds: 300   # 工具默认墙钟超时

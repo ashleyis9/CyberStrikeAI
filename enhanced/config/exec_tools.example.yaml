@@ -1,0 +1,67 @@
+# 执行节点白名单工具清单样例 (cs2k-runner node 的 tools_file)
+#
+# 关键安全原则 (阶段九需求1/5):
+#   - 节点**只暴露这里声明的结构化工具**, 绝无裸 shell / exec / 任意命令。
+#   - 每个工具 = 固定 cmd + 参数 schema; 调用时按 schema 组装 argv, argv 直传不经 shell (防注入)。
+#   - cmd 不允许是 sh/bash/powershell 等解释器, 也不允许含 shell 元字符 (| & ; 等)。
+#
+# version/source/checksum 三字段供"缺工具自动安装"(切片4)消费, 切片1 仅校验格式。
+
+tools:
+  - name: nmap
+    description: 端口与服务扫描 (nmap)
+    cmd: nmap
+    # 供应链字段 (切片4): 锁版本 + 可信源; 自动装时下载后比对 checksum 一致才安装。
+    version: "7.94"
+    source: "apt:nmap"
+    params:
+      - name: target
+        type: string
+        required: true
+        description: 目标主机/网段 (如 10.0.0.0/24)
+      - name: ports
+        type: string
+        flag: "-p"
+        description: 端口范围 (如 80,443 或 1-1000)
+      - name: timing
+        type: enum
+        flag: "-T"
+        enum: ["0", "1", "2", "3", "4", "5"]
+        default: "3"
+      - name: service_detect
+        type: bool
+        flag: "-sV"
+        description: 开启服务版本探测
+
+  - name: httpx
+    description: HTTP 探活与指纹 (projectdiscovery/httpx)
+    cmd: httpx
+    version: "1.6.0"
+    source: "go:github.com/projectdiscovery/httpx/cmd/httpx@v1.6.0"
+    params:
+      - name: url
+        type: string
+        required: true
+        flag: "-u"
+      - name: title
+        type: bool
+        flag: "-title"
+      - name: status_code
+        type: bool
+        flag: "-sc"
+
+  - name: nuclei
+    description: 模板化漏洞扫描 (projectdiscovery/nuclei)
+    cmd: nuclei
+    version: "3.3.0"
+    source: "go:github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v3.3.0"
+    timeout_seconds: 1800
+    params:
+      - name: target
+        type: string
+        required: true
+        flag: "-u"
+      - name: severity
+        type: enum
+        flag: "-severity"
+        enum: ["info", "low", "medium", "high", "critical"]

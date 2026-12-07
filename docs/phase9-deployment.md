@@ -1,0 +1,130 @@
+# 阶段九部署说明（切片 1：VPS 大脑 + 本地执行节点）
+
+本文说明如何部署"VPS = 大脑 / 本地物理机 = 执行节点"的分离架构。
+架构与安全分析见 `docs/phase9-vps-brain-local-exec.md`。
+
+> 切片 1 交付的是**通道底座**：反向 mTLS 隧道 + 白名单工具节点 + relay + stdio 桥。
+> 选设备 UI（切片 2）、出口代理（切片 3）、缺工具自动装（切片 4）后续补上。
+
+---
+
+## 组件回顾
+
+| 组件 | 跑在哪 | 说明 |
+|---|---|---|
+| CyberStrike 后端 | VPS | 纯大脑，核心零改动。把节点作为 `stdio` 外部 MCP server 接入 |
+| `cs2k-runner relay` | VPS | 收节点反向拨出（公网 mTLS）、给 connect 桥拼流、loopback admin API |
+| `cs2k-runner connect` | VPS | CyberStrike 派生的极薄 stdio 桥（你不用手动跑，写进 external_mcp 配置即可） |
+| `cs2k-runner node` | 本地物理机 | 反向拨出、暴露白名单工具、沙箱执行 |
+
+节点**只出站**，本机不开任何监听口；VPS 只开 1 个 mTLS 端口（唯一入站，只收工具结果数据）。
+
+---
+
+## 一次性：生成红队自建 PKI
+
+在一台可信机器上（之后把对应证书分发到 relay / 各节点）：
+
+```bash
+# 1) 生成 CA
+cs2k-runner gen-ca --dir ./pki
+
+# 2) 签发 relay 服务端证书（--san 填 VPS 的公网域名/IP，供节点校验）
+cs2k-runner gen-cert --dir ./pki --ca-crt ./pki/ca.crt --ca-key ./pki/ca.key \
+    --cn relay --server --san vps.example.com --san 1.2.3.4
+
+# 3) 每个节点签一张客户端证书（--cn = 节点名 = VPS 侧看到的身份/命名空间）
+cs2k-runner gen-cert --dir ./pki --ca-crt ./pki/ca.crt --ca-key ./pki/ca.key \
+    --cn node_home
+cs2k-runner gen-cert --dir ./pki --ca-crt ./pki/ca.crt --ca-key ./pki/ca.key \
+    --cn node_hk
+```
+
+分发：
+- relay 需要 `ca.crt` `relay.crt` `relay.key`
+- 每个节点需要 `ca.crt` + 自己的 `<节点名>.crt/.key`
+- `ca.key` 只留在签发机，**绝不分发**。
+
+---
+
+## VPS 侧：起 relay
+
+```bash
+mkdir -p /run/cs2k
+cs2k-runner relay \
+    --tunnel :7443 \
+    --ca   ./pki/ca.crt \
+    --cert ./pki/relay.crt \
+    --key  ./pki/relay.key \
+    --socket /run/cs2k/relay.sock \
+    --admin 127.0.0.1:7900
+```
+
+- `--tunnel :7443`：公网 mTLS 端口（防火墙只放这一个入站）。
+- `--socket`：loopback unix socket，给 connect 桥用（0600 权限，仅本机当前用户）。
+- `--admin 127.0.0.1:7900`：loopback 只读 API，`GET /nodes` 返回在线节点（切片 2 的选设备 UI 会读它）。
+
+### CyberStrike 接入（核心零改动，只加配置）
+
+在 CyberStrike 的 `config.yaml` 里，把每个节点作为一个 `stdio` 外部 MCP server：
+
+```yaml
+external_mcp:
+  servers:
+    node_home:
+      type: stdio
+      command: /usr/local/bin/cs2k-runner
+      args: ["connect", "--socket", "/run/cs2k/relay.sock", "--node", "node_home"]
+      external_mcp_enable: true
+    node_hk:
+      type: stdio
+      command: /usr/local/bin/cs2k-runner
+      args: ["connect", "--socket", "/run/cs2k/relay.sock", "--node", "node_hk"]
+      external_mcp_enable: true
+```
+
+CyberStrike 会把它们的工具加前缀暴露为 `node_home::nmap`、`node_hk::nmap` …（上游原生命名空间）。
+切片 2 会加「执行设备」下拉，自动按在线节点生成/路由，无需手填。
+
+---
+
+## 本地物理机：起 node
+
+把 `ca.crt` + `<节点名>.crt/.key` 和一份工具清单放到节点，写 `node.yaml`
+（见 `enhanced/config/exec_runner.example.yaml` 和 `exec_tools.example.yaml`），然后：
+
+```bash
+cs2k-runner node --config node.yaml
+```
+
+节点会反向拨出到 `relay_addr`，断线自动重连。连上后日志打印暴露的工具。
+
+---
+
+## 安全要点（对齐"保 VPS 第一"）
+
+- **面板不公网**：CyberStrike Web 面板绑 localhost，经 SSH 隧道访问；防火墙默认拒入站，只放 relay 的 `:7443`。
+- **单向通道**：节点是 MCP server，只能应答 VPS 的工具调用。relay 的 splice 会**丢弃节点发来的任何 JSON-RPC 请求**（sampling/elicitation/roots），被黑的节点也无法反向驱动 VPS。
+- **mTLS 双向**：无有效客户端证书的连接直接握手失败；节点也校验 relay 服务端证书。
+- **白名单工具**：节点只暴露清单里的结构化工具，无裸 shell；参数 argv 直传不过 shell；全程沙箱执行。
+- **已有栏杆继续生效**：两开关 scope/档位、toolguard、HITL、Reflector、verifier、sure 锁都在 VPS 侧决策，工具调用先过这些闸门才会被发往节点。
+
+---
+
+## 出口与底层扫描的硬限制（切片 3 会做出口模块，这里先讲清边界）
+
+- 出口代理（固定/轮询/Tor）**只覆盖应用层/connect 类流量**（HTTP、TCP connect 扫描等）。
+- `nmap -sS` 等**原始 SYN/底层包扫描穿不过 SOCKS/HTTP 代理**，必须让**节点整机挂 VPN** 才能改出口 IP。
+- Tor 慢、很多目标封 Tor 出口、只走 TCP、共享出口 opsec 差，只当兜底。
+
+---
+
+## 平台矩阵
+
+| 节点平台 | 沙箱后端 | 说明 |
+|---|---|---|
+| Linux | Docker 首选，进程后端可回退 | 最顺；谨慎档可要求"无容器不执行" |
+| Windows | Docker Desktop | 多数渗透工具只 Linux → 建议用预装工具集的 Linux 容器镜像（切片 4） |
+| macOS | Docker Desktop | 同上 |
+
+节点程序本身 Go 跨平台编译；建议靶场机先跑通。

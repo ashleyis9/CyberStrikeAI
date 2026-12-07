@@ -1,0 +1,88 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"cyberstrike-ai/enhanced/execnode/node"
+	"cyberstrike-ai/enhanced/execnode/toolspec"
+	"cyberstrike-ai/enhanced/execnode/tunnel"
+	"cyberstrike-ai/enhanced/sandbox"
+)
+
+func cmdNode(argv []string) error {
+	fs := flag.NewFlagSet("node", flag.ContinueOnError)
+	cfgPath := fs.String("config", "node.yaml", "runner 节点配置文件路径")
+	verbose := fs.Bool("v", false, "打印 yamux 调试日志到 stderr")
+	if err := fs.Parse(argv); err != nil {
+		return err
+	}
+	cfg, err := loadRunnerConfig(*cfgPath)
+	if err != nil {
+		return err
+	}
+	manifest, err := toolspec.Load(cfg.ToolsFile)
+	if err != nil {
+		return err
+	}
+
+	// 沙箱策略: 节点执行渗透工具通常需要网络; 默认允许回退进程后端。
+	pol := sandbox.DefaultPolicy()
+	pol.AllowNetwork = true
+	pol.PreferProcess = cfg.Sandbox.PreferProcess
+	if cfg.Sandbox.AllowProcessFallback != nil {
+		pol.AllowProcessFallback = *cfg.Sandbox.AllowProcessFallback
+	} else {
+		pol.AllowProcessFallback = true
+	}
+	if cfg.Sandbox.DefaultImage != "" {
+		pol.DefaultImage = cfg.Sandbox.DefaultImage
+	}
+	sb := sandbox.New(pol)
+
+	n, err := node.New(node.Options{
+		Name:           cfg.Name,
+		Manifest:       manifest,
+		Sandbox:        sb,
+		DefaultTimeout: cfg.defaultTimeout(),
+	})
+	if err != nil {
+		return err
+	}
+
+	var logOut io.Writer
+	if *verbose {
+		logOut = os.Stderr
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	nc := tunnel.NodeConfig{
+		RelayAddr:  cfg.RelayAddr,
+		ServerName: cfg.ServerName,
+		TLS:        tunnel.TLSFiles{CAFile: cfg.TLS.CA, CertFile: cfg.TLS.Cert, KeyFile: cfg.TLS.Key},
+		Hello:      n.Hello(),
+		Handler:    n.Handle,
+		LogOutput:  logOut,
+		OnConnect:  func() { log.Printf("已连上 relay %s, 暴露工具 %v", cfg.RelayAddr, manifest.ToolNames()) },
+		OnDisconnect: func(err error) {
+			if err != nil && ctx.Err() == nil {
+				log.Printf("与 relay 断开: %v (将重连)", err)
+			}
+		},
+	}
+	log.Printf("cs2k-runner node %q 启动, 反向拨出 → %s", cfg.Name, cfg.RelayAddr)
+	err = nc.Run(ctx)
+	if ctx.Err() != nil {
+		fmt.Fprintln(os.Stderr, "已停止")
+		return nil
+	}
+	return err
+}
