@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Button, Dropdown, RadioGroup, Select, SideSheet, Slider, Spin, TextArea, Typography } from '@douyinfe/semi-ui';
+import { Button, Dropdown, Input, RadioGroup, Select, SideSheet, Slider, Spin, TextArea, Typography } from '@douyinfe/semi-ui';
 import { IconBolt, IconChevronRight, IconUndo } from '@douyinfe/semi-icons';
 import { useResource } from '../../components/hooks';
 import { ErrorBanner, toastError } from '../../components/ui';
@@ -79,6 +79,87 @@ function SettingSelect({ label, ...props }) {
         <div className="chat-setting-field">
             <Text id={id} strong>{label}</Text>
             <Select aria-labelledby={id} {...props} />
+        </div>
+    );
+}
+
+// ExecDeviceSettings 是阶段九"执行设备"选择器: 列 VPS(默认) + 各在线/离线执行节点,
+// 可选执行设备(写后端路由), 并给节点编辑备注名/标签。自成一体(自取数据), 内嵌在模型设置弹层里。
+function ExecDeviceSettings({ disabled }) {
+    const t = useT();
+    const labelId = useId();
+    const devices = useResource(() => api.get('/enhanced/exec/devices'), []);
+    const [editing, setEditing] = useState(false);
+    const [name, setName] = useState('');
+    const [labels, setLabels] = useState('');
+    const list = devices.data?.devices || [];
+    const active = devices.data?.active || 'auto';
+    const offline = t('chat.execDeviceOffline', null, '离线');
+    const options = [
+        { value: 'auto', label: t('chat.execDeviceAuto', null, '自动（有节点优先，否则 VPS）') },
+        ...list.map(d => ({
+            value: d.id,
+            label: `${d.display_name || d.id}${d.online ? '' : ' · ' + offline}${d.labels && d.labels.length ? ' · ' + d.labels.join('/') : ''}`
+        }))
+    ];
+    const current = list.find(d => d.id === active);
+    const selectDevice = async (value) => {
+        try {
+            await api.put('/enhanced/exec/select', { device: value });
+            await devices.reload({ silent: true });
+        } catch (e) { toastError(e); }
+    };
+    const startEdit = () => {
+        setName(current?.display_name || '');
+        setLabels((current?.labels || []).join(', '));
+        setEditing(true);
+    };
+    const saveMeta = async () => {
+        try {
+            await api.put(`/enhanced/exec/devices/${encodeURIComponent(active)}`, {
+                display_name: name.trim(),
+                labels: labels.split(',').map(x => x.trim()).filter(Boolean)
+            });
+            setEditing(false);
+            await devices.reload({ silent: true });
+        } catch (e) { toastError(e); }
+    };
+    return (
+        <div className="chat-exec-device">
+            <span id={labelId} hidden>{t('chat.execDeviceLabel', null, '执行设备')}</span>
+            <Select
+                className="chat-reasoning-channel"
+                aria-labelledby={labelId}
+                value={active}
+                optionList={options}
+                arrowIcon={<IconChevronRight size="small" />}
+                borderless
+                onSelect={selectDevice}
+                dropdownMatchSelectWidth={false}
+                dropdownStyle={{ maxWidth: 'calc(100vw - 32px)' }}
+                loading={devices.loading}
+                disabled={disabled || devices.loading || Boolean(devices.error)}
+            />
+            <ErrorBanner error={devices.error} onRetry={() => devices.reload()} />
+            {active !== 'auto' && active !== 'vps' && !editing && (
+                <Button theme="borderless" type="tertiary" size="small" disabled={disabled} onClick={startEdit}>
+                    {t('chat.execDeviceRename', null, '备注名/标签')}
+                </Button>
+            )}
+            {editing && (
+                <div className="chat-exec-device-edit">
+                    <Input size="small" value={name} onChange={setName}
+                        placeholder={t('chat.execDeviceNamePh', null, '备注名，如 家里PC-走Tor')} />
+                    <Input size="small" value={labels} onChange={setLabels}
+                        placeholder={t('chat.execDeviceLabelsPh', null, '标签，逗号分隔，如 linux,家,tor')} />
+                    <Button size="small" theme="solid" onClick={saveMeta} disabled={disabled}>
+                        {t('common.save', null, '保存')}
+                    </Button>
+                    <Button size="small" theme="borderless" onClick={() => setEditing(false)}>
+                        {t('common.cancel', null, '取消')}
+                    </Button>
+                </div>
+            )}
         </div>
     );
 }
@@ -188,6 +269,7 @@ export function ModelSettings({ model, busy, canReadConfig }) {
                     {t('chat.reasoningOverrideBlocked', null, '此通道使用系统设置中的推理强度。')}
                 </Text>
             )}
+            <ExecDeviceSettings disabled={busy} />
         </div>
     );
 }

@@ -17,6 +17,7 @@ import (
 
 	"cyberstrike-ai/enhanced"
 	"cyberstrike-ai/enhanced/ai"
+	"cyberstrike-ai/enhanced/execroute"
 	"cyberstrike-ai/enhanced/logsan"
 	"cyberstrike-ai/enhanced/policy"
 	"cyberstrike-ai/enhanced/reflector"
@@ -86,6 +87,7 @@ type App struct {
 	auditSvc           *audit.Service
 	enhancedCtl        *policy.Controller // enhanced 两开关控制面(档位 + scope)
 	aiRouter           *ai.Router         // enhanced 阶段三: AI 渠道"择优分配"薄层
+	execRouter         *execroute.Router  // enhanced 阶段九: 执行设备路由(VPS/本地节点)
 	reflectorMgr       *reflector.Manager // enhanced 阶段四: 防卡死反思/熔断
 	sandboxEnv         *sandbox.Sandbox   // enhanced 阶段四: 强隔离执行环境
 	verifierEng        *verifier.Verifier // enhanced 阶段四: 交付验收闸门
@@ -204,6 +206,21 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	// 阶段六 item5: 注入"按请求内容自动打任务标签再择优"接入点(未显式指定任务类型时自动分类)。
 	handler.EnhancedChannelSelectorByContent = aiRouter.SelectByContent
 
+	// 阶段九切片2: 执行设备路由薄层。读取 enhanced/config/exec_router.yaml(不存在用默认: relay
+	// admin http://127.0.0.1:7900, 默认选 auto=不约束, 行为与接入前一致)。约束只作用于
+	// 已知执行节点命名空间工具, 对 VPS 内建/其它外部 MCP 不干预。
+	execRouterCfg, execRouterFound, err := execroute.Load(enhancedBaseDir)
+	if err != nil {
+		return nil, fmt.Errorf("加载 enhanced 执行设备路由配置: %w", err)
+	}
+	if !execRouterFound {
+		log.Logger.Info("未找到 enhanced/config/exec_router.yaml, 执行设备路由用默认(auto 不约束)")
+	}
+	execRouter, err := execroute.NewFromConfig(enhancedBaseDir, execRouterCfg)
+	if err != nil {
+		return nil, fmt.Errorf("初始化 enhanced 执行设备路由: %w", err)
+	}
+
 	// 阶段四: 防卡死 Reflector + 强隔离 sandbox + 交付验收 verifier + 日志净化 logsan。
 	// 三者都是独立 enhanced 层, 用初始档位的预设构造, 与两开关档位对齐; 不介入主循环,
 	// 仅各自暴露 /enhanced/* 热切/调用接口 (下方 protected 组注册)。
@@ -273,7 +290,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 
 	// 创建外部MCP管理器（使用与内部MCP服务器相同的存储）
 	externalMCPMgr := mcp.NewExternalMCPManagerWithStorage(log.Logger, db)
-	externalMCPMgr.SetToolAuthorizer(enhancedCtl.WrapAuthorizer(externalMCPToolAuthorizer()))
+	externalMCPMgr.SetToolAuthorizer(enhancedCtl.WrapAuthorizer(execRouter.WrapAuthorizer(externalMCPToolAuthorizer())))
 	externalMCPMgr.SetToolGuard(toolGuard)
 	externalMCPMgr.ConfigureToolWaitTimeoutSeconds(cfg.Agent.ToolWaitTimeoutSeconds)
 	externalMCPMgr.ConfigureToolResultMaxBytes(cfg.MultiAgent.Runtime.ReductionMaxLengthForTruncEffective())
@@ -629,6 +646,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		auditSvc:           auditSvc,
 		enhancedCtl:        enhancedCtl,
 		aiRouter:           aiRouter,
+		execRouter:         execRouter,
 		reflectorMgr:       reflectorMgr,
 		sandboxEnv:         sandboxEnv,
 		verifierEng:        verifierEng,
@@ -1159,6 +1177,8 @@ func setupRoutes(
 		app.enhancedCtl.RegisterRoutes(protected)
 		// enhanced 阶段三: AI 择优路由热切接口 (查看/热切渠道画像 + 手动试跑)
 		app.aiRouter.RegisterRoutes(protected, app.config)
+		// enhanced 阶段九: 执行设备列表/备注名/选择接口
+		app.execRouter.RegisterRoutes(protected)
 		// enhanced 阶段四: 防卡死 / 沙箱 / 交付验收 的运行时接口
 		app.reflectorMgr.RegisterRoutes(protected)
 		app.sandboxEnv.RegisterRoutes(protected)
