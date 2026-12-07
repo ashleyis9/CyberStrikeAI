@@ -612,3 +612,43 @@
     line-height: 1.5;
     color: var(--semi-color-warning);
 }
+/* 阶段十: 节点权限(trust)显著标注 */
+.chat-exec-trust {
+    margin-top: 8px;
+    padding: 8px;
+    border: 1px solid var(--semi-color-border);
+    border-radius: 6px;
+    background: var(--semi-color-fill-0);
+}
+.chat-exec-trust-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--semi-color-text-1);
+    margin-bottom: 6px;
+}
+.chat-exec-trust-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    line-height: 1.6;
+    color: var(--semi-color-text-2);
+}
+.chat-exec-trust-row.is-trusted {
+    color: var(--semi-color-danger);
+    font-weight: 600;
+}
+.chat-exec-trust-id {
+    font-family: var(--semi-font-family-mono, monospace);
+    background: var(--semi-color-fill-1);
+    padding: 0 4px;
+    border-radius: 3px;
+}
+.chat-exec-trust-badge { flex: none; }
+.chat-exec-trust-state { flex: 1; }
+.chat-exec-trust-hint {
+    margin-top: 6px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--semi-color-text-2);
+}

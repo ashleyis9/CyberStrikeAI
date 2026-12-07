@@ -90,6 +90,56 @@ test.describe('execution device selector (阶段九)', () => {
             .toEqual({ device: 'kali-01', conversation_id: CONVERSATION.id });
     });
 
+    // 阶段十: 逐主机 trust 权限开关的前端显著标注 + 对话指令解析。
+    test('shows per-node trust badges (full/locked/fixed) in the trust panel', async ({ page, mockApi }) => {
+        mockApi.respond('GET', '/api/enhanced/exec/devices', () => ({ json: {
+            active: 'auto',
+            devices: [
+                { id: 'vps', kind: 'vps', display_name: 'VPS (大脑)', online: true },
+                { id: 'kali-01', kind: 'node', display_name: '机房 Kali', online: true, trust_eligible: true, trusted: true, trust_expires_at: Date.now() + 1800000, trust_actor: 'tiger' },
+                { id: 'home-box', kind: 'node', display_name: '家里台式', online: true, trust_eligible: true, trusted: false },
+                { id: 'prod-box', kind: 'node', display_name: '生产机', online: true, trust_eligible: false, trusted: false }
+            ]
+        } }));
+        mockApi.respond('PUT', '/api/enhanced/exec/select', { json: { active: 'auto' } });
+
+        await page.goto('/static/app/#/chat');
+        const exec = await openModelPopover(page);
+        const trust = exec.locator('.chat-exec-trust');
+        await expect(trust).toBeVisible();
+        // trusted 节点显示全权限并高亮。
+        await expect(trust.locator('.chat-exec-trust-row.is-trusted')).toContainText(/kali-01/);
+        await expect(trust.locator('.chat-exec-trust-row.is-trusted')).toContainText(/全权限/);
+        // 锁死与永锁节点各自标注。
+        await expect(trust).toContainText(/home-box/);
+        await expect(trust).toContainText(/锁死/);
+        await expect(trust).toContainText(/永久锁死|生产机/);
+        // 指令说明可见。
+        await expect(trust.locator('.chat-exec-trust-hint')).toContainText(/trust_on/);
+    });
+
+    test('parses `@node trust_on` in the composer and calls the trust API instead of the agent', async ({ page, mockApi }) => {
+        mockApi.respond('GET', '/api/enhanced/exec/devices', () => ({ json: { active: 'auto', devices: [] } }));
+        let trustBody = null;
+        mockApi.respond('POST', '/api/enhanced/exec/trust', ({ body }) => {
+            trustBody = body;
+            return { json: { ok: true, result: { device: body.device, action: body.action, trusted: body.action === 'on', eligible: true } } };
+        });
+
+        await page.goto('/static/app/#/chat');
+        const main = await ready(page);
+        const input = main.getByRole('textbox', { name: label('chat.composerLabel', '对话内容') });
+        await input.fill('@kali-01 trust_on 30m');
+        await input.press('Enter');
+
+        await expect.poll(() => mockApi.calls('POST', '/api/enhanced/exec/trust').length).toBe(1);
+        expect(trustBody.device).toBe('kali-01');
+        expect(trustBody.action).toBe('on');
+        expect(trustBody.ttl_seconds).toBe(1800);
+        // 关键: 该指令不得发给 LLM(没有任何 agent stream 写入)。
+        expect(mockApi.writes().map(w => w.path)).not.toContain('/api/agent/stream');
+    });
+
     test('warns that tun2socks degrades raw-SYN scans', async ({ page, mockApi }) => {
         mockApi.respond('GET', '/api/enhanced/exec/devices', () => ({ json: {
             active: 't2s-node',

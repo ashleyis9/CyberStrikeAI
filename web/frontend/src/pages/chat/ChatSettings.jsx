@@ -98,14 +98,21 @@ function ExecDeviceSettings({ disabled, conversationId }) {
     const active = devices.data?.active || 'auto';
     const perConversation = Boolean(conversationId);
     const offline = t('chat.execDeviceOffline', null, '离线');
+    const trustMark = (d) => {
+        if (d.kind !== 'node') return '';
+        if (d.trusted) return ' · 🔓' + t('chat.trustFull', null, '全权限');
+        if (d.trust_eligible === false) return ' · ⛔' + t('chat.trustLockedFixed', null, '永锁');
+        return ' · 🔒' + t('chat.trustLocked', null, '锁死');
+    };
     const options = [
         { value: 'auto', label: t('chat.execDeviceAuto', null, '自动（有节点优先，否则 VPS）') },
         ...list.map(d => ({
             value: d.id,
-            label: `${d.display_name || d.id}${d.online ? '' : ' · ' + offline}${d.labels && d.labels.length ? ' · ' + d.labels.join('/') : ''}`
+            label: `${d.display_name || d.id}${d.online ? '' : ' · ' + offline}${trustMark(d)}${d.labels && d.labels.length ? ' · ' + d.labels.join('/') : ''}`
         }))
     ];
     const current = list.find(d => d.id === active);
+    const nodes = list.filter(d => d.kind === 'node');
     const selectDevice = async (value) => {
         try {
             const body = { device: value };
@@ -155,6 +162,32 @@ function ExecDeviceSettings({ disabled, conversationId }) {
                 <span className="chat-exec-device-warn">
                     {t('chat.execDeviceTun2socksHint', null, 'tun2socks 全局出口：原始 SYN 扫描（nmap -sS）会退化成 connect 扫描语义，且有性能代价。要全保真（扫描语义不变）请改用 VPN 整机出口。')}
                 </span>
+            )}
+            {/* 阶段十: 逐主机权限(trust)显著标注 + 指令说明 */}
+            {nodes.length > 0 && (
+                <div className="chat-exec-trust">
+                    <div className="chat-exec-trust-title">{t('chat.trustTitle', null, '节点权限（trust）')}</div>
+                    {nodes.map(d => (
+                        <div key={d.id} className={`chat-exec-trust-row${d.trusted ? ' is-trusted' : ''}`}>
+                            <span className="chat-exec-trust-badge">{d.trusted ? '🔓' : (d.trust_eligible === false ? '⛔' : '🔒')}</span>
+                            <code className="chat-exec-trust-id">{d.id}</code>
+                            <span className="chat-exec-trust-state">
+                                {d.trusted
+                                    ? t('chat.trustStateFull', null, '全权限（裸 shell 可用）')
+                                    : (d.trust_eligible === false
+                                        ? t('chat.trustStateFixed', null, '永久锁死（节点禁止远程放开）')
+                                        : t('chat.trustStateLocked', null, '锁死（仅白名单+沙箱）'))}
+                                {d.trusted && d.trust_expires_at
+                                    ? ' · ' + t('chat.trustUntil', null, '到期') + ' ' + new Date(d.trust_expires_at).toLocaleTimeString()
+                                    : ''}
+                                {d.trusted && d.trust_actor ? ' · ' + t('chat.trustBy', null, '由') + ' ' + d.trust_actor : ''}
+                            </span>
+                        </div>
+                    ))}
+                    <div className="chat-exec-trust-hint">
+                        {t('chat.trustHint', null, '在对话框输入 @<节点编号> trust_on 开启全权限、trust_off 回落锁死（可加时长，如 trust_on 30m）。仅你本人可切，节点被黑也无法自提权，VPS 不受影响。')}
+                    </div>
+                </div>
             )}
             <ErrorBanner error={devices.error} onRetry={() => devices.reload()} />
             {active !== 'auto' && active !== 'vps' && !editing && (
