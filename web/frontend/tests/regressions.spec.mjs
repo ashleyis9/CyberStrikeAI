@@ -409,7 +409,7 @@ test.describe('chat composer settings', () => {
         const menu = page.locator('.chat-reasoning-mode-menu');
         await openModel.click();
         await expect(channel).toHaveText('示例通道 B');
-        await expect(effort).toHaveAttribute('aria-valuenow', '1');
+        await expect(effort).toHaveAttribute('aria-valuenow', '2');
         await channel.click();
         await expect(page.getByRole('option', { name: `${label('chat.aiChannelDefault')} · 示例通道 A` })).toBeVisible();
         await page.getByRole('listbox').getByText('示例通道 A', { exact: true }).click();
@@ -419,20 +419,21 @@ test.describe('chat composer settings', () => {
         await mode.click();
         await menu.getByRole('menuitem', { name: label('chat.reasoningModeOn') }).click();
         await effort.press('ArrowRight');
-        await expect(effort).toHaveAttribute('aria-valuenow', '2');
+        await expect(effort).toHaveAttribute('aria-valuenow', '3');
         await expect(popover.locator('.chat-reasoning-hint')).toHaveCount(0);
         await effort.press('End');
         await effort.press('ArrowLeft');
-        await expect(effort).toHaveAttribute('aria-valuenow', '4');
+        await expect(effort).toHaveAttribute('aria-valuenow', '6');
         await expect(popover.locator('.chat-reasoning-hint')).toHaveCount(0);
         await effort.press('ArrowLeft');
         await effort.press('ArrowLeft');
-        await expect(effort).toHaveAttribute('aria-valuenow', '2');
+        await effort.press('ArrowLeft');
+        await expect(effort).toHaveAttribute('aria-valuenow', '3');
         await page.reload();
         await ready(page);
         await openModel.click();
         await expect(channel).toHaveText('示例通道 A');
-        await expect(effort).toHaveAttribute('aria-valuenow', '2');
+        await expect(effort).toHaveAttribute('aria-valuenow', '3');
         await main.locator('.chat-header-title').click();
         await main.getByRole('button', { name: label('chat.hitlTitle'), exact: true }).click();
         const settings = page.getByRole('dialog', { name: label('chat.hitlTitle') });
@@ -617,7 +618,7 @@ test.describe('chat composer settings', () => {
             const value = popover.locator('.chat-reasoning-value[role="status"]');
             const menu = page.locator('.chat-reasoning-mode-menu');
             await expect(popover).toBeVisible();
-            await expect(popover.getByRole('combobox')).toHaveCount(1);
+            await expect(popover.getByRole('combobox')).toHaveCount(2); // AI 通道 + 阶段九执行设备
             await expect(channel).toHaveAttribute('aria-labelledby', /\S+/);
             await expect(popover.getByRole('combobox', { name: label('chat.hitlModeLabel'), exact: true })).toHaveCount(0);
             await channel.click();
@@ -625,8 +626,8 @@ test.describe('chat composer settings', () => {
             await mode.click();
             await menu.getByRole('menuitem', { name: label('chat.reasoningModeOn') }).click();
             await slider.press('Home');
-            for (let step = 0; step < 3; step++) await slider.press('ArrowRight');
-            await expect(slider).toHaveAttribute('aria-valuenow', '3');
+            for (let step = 0; step < 4; step++) await slider.press('ArrowRight');
+            await expect(slider).toHaveAttribute('aria-valuenow', '4');
             await expect(value).toHaveText(label('chat.reasoningEffortLabels.high', '高'));
             await mode.click();
             await menu.getByRole('menuitem', { name: label('chat.reasoningModeOff') }).click();
@@ -636,7 +637,7 @@ test.describe('chat composer settings', () => {
                 await mode.click();
                 await menu.getByRole('menuitem', { name: label('chat.reasoningModeOn') }).click();
                 await expect(slider).toHaveAttribute('aria-disabled', 'false');
-                await expect(slider).toHaveAttribute('aria-valuenow', '3');
+                await expect(slider).toHaveAttribute('aria-valuenow', '4');
                 await expect(value).toHaveText(label('chat.reasoningEffortLabels.high', '高'));
             }
             await expect.poll(() => page.evaluate(() => ({
@@ -653,7 +654,7 @@ test.describe('chat composer settings', () => {
             await openModel.click();
             await expect(channel).toHaveText('示例通道 B');
             await expect(mode).toHaveAttribute('title', new RegExp(label(reasoningMode === 'off' ? 'chat.reasoningModeOff' : 'chat.reasoningModeOn')));
-            await expect(slider).toHaveAttribute('aria-valuenow', '3');
+            await expect(slider).toHaveAttribute('aria-valuenow', '4');
             await expect(slider).toHaveAttribute('aria-disabled', String(reasoningMode === 'off'));
             await expect(value).toHaveText(reasoningMode === 'off'
                 ? label('chat.reasoningModeOff') : label('chat.reasoningEffortLabels.high', '高'));
@@ -672,7 +673,7 @@ test.describe('chat composer settings', () => {
         });
     }
 
-    test('composer reasoning slider covers all six levels and clamps keyboard boundaries', async ({ page, mockApi }) => {
+    test('composer reasoning slider covers all eight levels and clamps keyboard boundaries', async ({ page, mockApi }) => {
         mockApi.respond('GET', '/api/agent-loop/tasks', { json: { tasks: [] } });
         mockApi.respond('GET', '/api/config', { json: { ai: {
             default_channel: 'demo-primary',
@@ -684,19 +685,20 @@ test.describe('chat composer settings', () => {
         const mode = popover.getByRole('button', { name: label('chat.reasoningModeLabel'), exact: true });
         const slider = popover.getByRole('slider', { name: label('chat.reasoningEffortLabel'), exact: true });
         const value = popover.locator('.chat-reasoning-value[role="status"]');
-        await expect(popover.getByRole('combobox')).toHaveCount(1);
+        await expect(popover.getByRole('combobox')).toHaveCount(2); // AI 通道 + 阶段九执行设备
         await expect(popover.getByRole('slider')).toHaveCount(1);
         await expect(slider).toHaveAttribute('aria-valuemin', '0');
-        await expect(slider).toHaveAttribute('aria-valuemax', '5');
+        await expect(slider).toHaveAttribute('aria-valuemax', '7');
         await expect(slider).toHaveAttribute('aria-valuenow', '0');
         await expect(value).toHaveText(label('chat.reasoningModeDefault'));
 
         await slider.press('End');
-        await expect(slider).toHaveAttribute('aria-valuenow', '5');
+        await expect(slider).toHaveAttribute('aria-valuenow', '7');
         await slider.press('Home');
         const levels = [
             ['', label('chat.reasoningModeDefault')],
-            ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '超高'], ['max', 'ultra']
+            ['minimal', '最低'], ['low', '低'], ['medium', '中'], ['high', '高'],
+            ['xhigh', '超高'], ['max', '最高'], ['ultra', 'ultra']
         ];
         for (const [index, [effort, text]] of levels.entries()) {
             if (index > 0) await slider.press('ArrowRight');
@@ -710,12 +712,12 @@ test.describe('chat composer settings', () => {
             }))).toEqual({ mode: index === 0 ? 'default' : 'on', effort });
         }
         await slider.press('ArrowRight');
-        await expect(slider).toHaveAttribute('aria-valuenow', '5');
+        await expect(slider).toHaveAttribute('aria-valuenow', '7');
         await expect(value).toHaveText('ultra');
         await expect.poll(() => page.evaluate(() => ({
             mode: localStorage.getItem('cyberstrike-chat-reasoning-mode'),
             effort: localStorage.getItem('cyberstrike-chat-reasoning-effort')
-        }))).toEqual({ mode: 'on', effort: 'max' });
+        }))).toEqual({ mode: 'on', effort: 'ultra' });
         await slider.press('Home');
         await slider.press('ArrowLeft');
         await expect(slider).toHaveAttribute('aria-valuenow', '0');
@@ -750,8 +752,8 @@ test.describe('chat composer settings', () => {
         const box = await rail.boundingBox();
         expect(box).not.toBeNull();
         // Click between marks on the unfilled rail; do not bypass the pointer handlers.
-        await rail.click({ position: { x: box.width * 0.64, y: box.height / 2 } });
-        await expect(slider).toHaveAttribute('aria-valuenow', '3');
+        await rail.click({ position: { x: box.width * 0.62, y: box.height / 2 } });
+        await expect(slider).toHaveAttribute('aria-valuenow', '4');
         await expect(popover.locator('.chat-reasoning-value[role="status"]')).toHaveText('高');
         await expect(mode).toHaveAttribute('title', new RegExp(label('chat.reasoningModeOn')));
         await expect.poll(() => page.evaluate(() => ({
@@ -784,7 +786,7 @@ test.describe('chat composer settings', () => {
         await channel.click();
         await page.getByRole('listbox').getByText('示例通道 B', { exact: true }).click();
         await slider.press('End');
-        await expect(slider).toHaveAttribute('aria-valuenow', '5');
+        await expect(slider).toHaveAttribute('aria-valuenow', '7');
         await mode.click();
         await page.locator('.chat-reasoning-mode-menu').getByRole('menuitem', { name: label('chat.reasoningModeOff') }).click();
         await expect(slider).toHaveAttribute('aria-disabled', 'true');
@@ -792,7 +794,7 @@ test.describe('chat composer settings', () => {
             channel: localStorage.getItem('cyberstrike-chat-ai-channel'),
             mode: localStorage.getItem('cyberstrike-chat-reasoning-mode'),
             effort: localStorage.getItem('cyberstrike-chat-reasoning-effort')
-        }))).toEqual({ channel: 'demo-backup', mode: 'off', effort: 'max' });
+        }))).toEqual({ channel: 'demo-backup', mode: 'off', effort: 'ultra' });
 
         await expect(reset).toBeEnabled();
         await reset.click();
@@ -855,21 +857,22 @@ test.describe('chat composer settings', () => {
         // Mode menu actions and genuine keyboard input share the same persisted preferences.
         const transitions = [
             ['auto', 'auto', '', 0, modes.auto],
-            ['End', 'auto', 'max', 5, 'ultra'],
-            ['off', 'off', 'max', 5, modes.off],
-            ['Home', 'off', 'max', 5, modes.off],
-            ['auto', 'auto', 'max', 5, 'ultra'],
+            ['End', 'auto', 'ultra', 7, 'ultra'],
+            ['off', 'off', 'ultra', 7, modes.off],
+            ['Home', 'off', 'ultra', 7, modes.off],
+            ['auto', 'auto', 'ultra', 7, 'ultra'],
             ['Home', 'default', '', 0, modes.default],
             ['auto', 'auto', '', 0, modes.auto],
-            ['End', 'auto', 'max', 5, 'ultra'],
+            ['End', 'auto', 'ultra', 7, 'ultra'],
             ['default', 'default', '', 0, modes.default],
             ['on', 'on', '', 0, modes.on],
-            ['ArrowRight', 'on', 'low', 1, '低'],
-            ['auto', 'auto', 'low', 1, '低'],
-            ['ArrowRight', 'auto', 'medium', 2, '中'],
-            ['off', 'off', 'medium', 2, modes.off],
-            ['on', 'on', 'medium', 2, '中'],
-            ['auto', 'auto', 'medium', 2, '中']
+            ['ArrowRight', 'on', 'minimal', 1, '最低'],
+            ['auto', 'auto', 'minimal', 1, '最低'],
+            ['ArrowRight', 'auto', 'low', 2, '低'],
+            ['ArrowRight', 'auto', 'medium', 3, '中'],
+            ['off', 'off', 'medium', 3, modes.off],
+            ['on', 'on', 'medium', 3, '中'],
+            ['auto', 'auto', 'medium', 3, '中']
         ];
         for (const [action, expectedMode, effort, level, text] of transitions) {
             await test.step(`${action}: ${expectedMode}/${effort || 'unset'}`, async () => {
@@ -894,7 +897,7 @@ test.describe('chat composer settings', () => {
         await ready(page);
         await openModel.click();
         await expect(mode).toHaveAttribute('title', new RegExp(modes.auto));
-        await expect(slider).toHaveAttribute('aria-valuenow', '2');
+        await expect(slider).toHaveAttribute('aria-valuenow', '3');
         await expect(value).toHaveText('中');
         await main.locator('.chat-header-title').click();
         const input = main.getByRole('textbox', { name: label('chat.composerLabel', '对话内容') });
@@ -1018,7 +1021,7 @@ test.describe('chat composer read-only permissions', () => {
         await page.evaluate(() => {
             localStorage.setItem('cyberstrike-chat-ai-channel', 'demo-backup');
             localStorage.setItem('cyberstrike-chat-reasoning-mode', 'auto');
-            localStorage.setItem('cyberstrike-chat-reasoning-effort', 'max');
+            localStorage.setItem('cyberstrike-chat-reasoning-effort', 'ultra');
         });
         await page.reload();
         await ready(page);
@@ -1029,14 +1032,14 @@ test.describe('chat composer read-only permissions', () => {
         const slider = popover.getByRole('slider', { name: label('chat.reasoningEffortLabel'), exact: true });
         const reset = popover.getByRole('button', { name: label('chat.reasoningReset', '重置推理设置'), exact: true });
         const value = popover.locator('.chat-reasoning-value[role="status"]');
-        await expect(popover.getByRole('combobox')).toHaveCount(1);
+        await expect(popover.getByRole('combobox')).toHaveCount(2); // AI 通道 + 阶段九执行设备
         await expect(channel).toHaveText('示例通道 B');
         await expect(channel).toBeDisabled();
         await expect(mode).toHaveAttribute('title', new RegExp(label('chat.reasoningModeAuto')));
         await expect(mode).toBeDisabled();
         await expect(reset).toBeDisabled();
         await expect(slider).toHaveAttribute('aria-disabled', 'true');
-        await expect(slider).toHaveAttribute('aria-valuenow', '5');
+        await expect(slider).toHaveAttribute('aria-valuenow', '7');
         await expect(value).toHaveText('ultra');
         const track = popover.locator('.semi-slider-track');
         await expect(popover.locator('.chat-reasoning-picker')).toHaveClass(/is-max/);
@@ -1045,14 +1048,14 @@ test.describe('chat composer read-only permissions', () => {
         expect(await track.evaluate(element => getComputedStyle(element, '::after').animationName)).toBe('none');
         for (const key of ['Home', 'ArrowRight', 'End']) {
             await slider.press(key);
-            await expect(slider).toHaveAttribute('aria-valuenow', '5');
+            await expect(slider).toHaveAttribute('aria-valuenow', '7');
         }
         await expect(value).toHaveText('ultra');
         await expect.poll(() => page.evaluate(() => ({
             channel: localStorage.getItem('cyberstrike-chat-ai-channel'),
             mode: localStorage.getItem('cyberstrike-chat-reasoning-mode'),
             effort: localStorage.getItem('cyberstrike-chat-reasoning-effort')
-        }))).toEqual({ channel: 'demo-backup', mode: 'auto', effort: 'max' });
+        }))).toEqual({ channel: 'demo-backup', mode: 'auto', effort: 'ultra' });
         await main.locator('.chat-header-title').click();
         await expect(main.getByRole('textbox', { name: label('chat.composerLabel', '对话内容') })).toBeDisabled();
         await expect(main.getByRole('button', { name: /发送$/ })).toBeDisabled();

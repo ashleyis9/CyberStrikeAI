@@ -3,11 +3,14 @@ import { useResource } from '../../components/hooks';
 import { api } from '../../lib/http';
 
 export const REASONING_MODES = ['default', 'off', 'on', 'auto'];
-export const REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// 8 档（含默认，下面 7 个为实际可选强度）：minimal < low < medium < high < xhigh < max < ultra。
+// xhigh/max/ultra 为扩展档位，原样下发给网关；具体是否生效取决于目标模型/网关是否认得这个值，
+// 中转站上的 flash/abliterated 等变体可能直接忽略，不保证一定生效。
+export const REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 export function reasoningSummary(t, mode, effort) {
     if (mode !== 'off' && effort) {
-        const labels = { low: '低', medium: '中', high: '高', xhigh: '超高', max: 'ultra' };
+        const labels = { minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高', ultra: 'ultra' };
         return t(`chat.reasoningEffortLabels.${effort}`, null, labels[effort]);
     }
     const labels = { default: '跟随系统', off: '关闭', on: '开启', auto: '自动' };

@@ -2,7 +2,7 @@
  * 更新源配置、远端版本检查和更新进度。
  */
 import { useEffect, useState } from 'react';
-import { Banner, Button, Input, Space, Tag, Timeline, Typography } from '@douyinfe/semi-ui';
+import { Banner, Button, Input, Modal, Space, Tag, Timeline, Typography } from '@douyinfe/semi-ui';
 import { IconDownload, IconRefresh } from '@douyinfe/semi-icons';
 import { api, errorMessage } from '../../../lib/http';
 import { useAuth } from '../../../lib/auth';
@@ -63,6 +63,10 @@ export default function UpdateSection() {
     const [sourceDraft, setSourceDraft] = useState(null);
     const [savingSource, setSavingSource] = useState(false);
     const [sourceError, setSourceError] = useState(null);
+    const [confirmOpen, setConfirmOpen] = useState(false);
+    const [confirmText, setConfirmText] = useState('');
+    const [pendingRestart, setPendingRestart] = useState(false);
+    const [applying, setApplying] = useState(false);
 
     useEffect(() => {
         if (consoleRes.data) setJob(consoleRes.data.job || null);
@@ -79,7 +83,7 @@ export default function UpdateSection() {
     const sourceRepo = source?.repo || '';
     const sourceValue = sourceDraft ?? sourceRepo;
     const sourceChanged = sourceValue.trim() !== sourceRepo;
-    const busy = Boolean(action || running || restarting);
+    const busy = Boolean(action || running || restarting || confirmOpen || applying);
     const sourceBusy = savingSource || busy || consoleRes.loading;
 
     useEffect(() => {
@@ -125,12 +129,14 @@ export default function UpdateSection() {
         };
     }, [watchedJob, previousBootID, targetCommit, reloadStatus, t]);
 
+    // update only checks the remote and, if there is something to install, opens the
+    // "type sure" gate below. The actual apply call never runs from here: a click that
+    // lands while a finger is still moving must not be enough to swap the running binary.
     const update = async () => {
         if (!canManage || sourceBusy || sourceChanged) return;
         setAction('checking');
         setActionError(null);
         setCheckResult(null);
-        let applyRequested = false;
         try {
             const { status } = await api.post('/system/update/check', {});
             if (!status) throw new Error(t('updateUi.statusMissing'));
@@ -149,25 +155,52 @@ export default function UpdateSection() {
                 return;
             }
 
-            applyRequested = true;
-            setAction('starting');
-            const restart = Boolean(consoleRes.data?.autoRestart ?? consoleRes.data?.canRestart);
-            const response = await api.post('/system/update/apply', { restart });
-            if (!response?.job_id) throw new Error(t('updateUi.jobMissing'));
-            setActivationBootID(response.bootID || null);
-            setJob({ id: response.job_id, kind: 'apply', state: response.state || 'running', restartRequested: restart });
+            setPendingRestart(Boolean(consoleRes.data?.autoRestart ?? consoleRes.data?.canRestart));
+            setConfirmText('');
+            setConfirmOpen(true);
         } catch (error) {
-            const existingJob = error.status === 409 && error.payload?.job;
-            if (applyRequested && existingJob?.id) {
-                setActivationBootID(error.payload.bootID || null);
-                setJob(existingJob);
-                return;
-            }
-            setActionError(new Error(t(applyRequested ? 'update.applyFailed' : 'update.checkFailed', { reason: errorMessage(error) })));
-            if (applyRequested) reloadStatus({ silent: true });
+            setActionError(new Error(t('update.checkFailed', { reason: errorMessage(error) })));
         } finally {
             setAction('');
         }
+    };
+
+    const confirmReady = confirmText.trim().toLowerCase() === 'sure';
+
+    // runApply is the one call that actually moves the install tree and swaps the
+    // binary. It only fires from the confirm modal below, after the operator has typed
+    // the word out, and the server re-checks the same word server-side.
+    const runApply = async () => {
+        if (!confirmReady || applying) return;
+        setApplying(true);
+        setActionError(null);
+        try {
+            const response = await api.post('/system/update/apply', { restart: pendingRestart, confirm: 'sure' });
+            if (!response?.job_id) throw new Error(t('updateUi.jobMissing'));
+            setActivationBootID(response.bootID || null);
+            setJob({ id: response.job_id, kind: 'apply', state: response.state || 'running', restartRequested: pendingRestart });
+            setConfirmOpen(false);
+            setConfirmText('');
+        } catch (error) {
+            const existingJob = error.status === 409 && error.payload?.job;
+            if (existingJob?.id) {
+                setActivationBootID(error.payload.bootID || null);
+                setJob(existingJob);
+                setConfirmOpen(false);
+                setConfirmText('');
+                return;
+            }
+            setActionError(new Error(t('update.applyFailed', { reason: errorMessage(error) })));
+            reloadStatus({ silent: true });
+        } finally {
+            setApplying(false);
+        }
+    };
+
+    const cancelConfirm = () => {
+        if (applying) return;
+        setConfirmOpen(false);
+        setConfirmText('');
     };
 
     const saveSource = async event => {
@@ -413,6 +446,31 @@ export default function UpdateSection() {
                     </>
                 )}
             </SectionCard>
+
+            <Modal
+                title={t('updateUi.confirmTitle', null, '确认执行更新')}
+                visible={confirmOpen}
+                onCancel={cancelConfirm}
+                onOk={runApply}
+                confirmLoading={applying}
+                maskClosable={false}
+                closeOnEsc={!applying}
+                okText={t('updateUi.confirmOk', null, '确认更新')}
+                cancelText={t('common.cancel', null, '取消')}
+                okButtonProps={{ disabled: !confirmReady }}
+            >
+                <Text>{t('updateUi.confirmBody', null, '此操作会拉取更新源的最新代码并重新编译，替换当前运行的二进制，过程中不可撤销。请输入 sure 以确认继续：')}</Text>
+                <div style={{ marginTop: 12 }}>
+                    <Input
+                        autoFocus
+                        value={confirmText}
+                        onChange={setConfirmText}
+                        placeholder="sure"
+                        disabled={applying}
+                        onEnterPress={runApply}
+                    />
+                </div>
+            </Modal>
         </>
     );
 }

@@ -152,14 +152,23 @@ func effectiveEffort(sr *config.OpenAIReasoningConfig, client *ClientIntent, all
 	return se
 }
 
+// ValidModes lists the client-overridable reasoning modes (ChatReasoningRequest.Mode /
+// 机器人「思考」指令), in increasing-intervention order. "default" means "不覆盖，跟随系统/渠道设置"。
+var ValidModes = []string{"default", "off", "on", "auto"}
+
+// ValidEfforts lists the client-overridable reasoning effort levels (ChatReasoningRequest.Effort /
+// 机器人「思考」指令第二个参数), low→high. xhigh/max/ultra are extension levels, passed through
+// as-is to the gateway; a model/gateway that does not recognize them usually just ignores the field.
+var ValidEfforts = []string{"minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+
 func normalizeEffort(s string) string {
 	e := strings.ToLower(strings.TrimSpace(s))
-	switch e {
-	case "low", "medium", "high", "max", "xhigh":
-		return e
-	default:
-		return ""
+	for _, valid := range ValidEfforts {
+		if e == valid {
+			return e
+		}
 	}
+	return ""
 }
 
 func resolveWireProfile(oa *config.OpenAIConfig, sr *config.OpenAIReasoningConfig) wireProfile {
@@ -186,6 +195,8 @@ func resolveWireProfile(oa *config.OpenAIConfig, sr *config.OpenAIReasoningConfi
 }
 
 func effortStringForAPI(e string) string {
-	// 原样透传：OpenAI 官方多为 xhigh，部分兼容网关为 max，由配置/对话 effort 选择。
+	// 原样透传：OpenAI 官方多为 minimal|low|medium|high，部分网关另支持 xhigh/max/ultra 等扩展档位。
+	// ultra 不是任何已知官方 API 的标准值，是否生效完全取决于目标网关/模型是否认得这个字符串；
+	// 不认得的网关通常直接忽略该字段（如实告知用户，不保证一定生效）。
 	return strings.ToLower(strings.TrimSpace(e))
 }

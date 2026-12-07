@@ -79,3 +79,7 @@ Thumbs.db
 desktop.ini
 .idea/
 .vscode/
+
+# built binary
+/server
+/cs2k-runner

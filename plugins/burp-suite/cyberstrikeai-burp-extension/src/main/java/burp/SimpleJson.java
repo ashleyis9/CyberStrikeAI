@@ -94,6 +94,104 @@ final class SimpleJson {
         return defaultValue;
     }
 
+    /** Extracts the raw JSON of a nested object field, e.g. the "ai" object inside GET /api/config. Empty if absent or not an object. */
+    static String extractObjectField(String json, String key) {
+        if (json == null || key == null) return "";
+        String needle = "\"" + key + "\"";
+        int k = json.indexOf(needle);
+        if (k < 0) return "";
+        int colon = json.indexOf(':', k + needle.length());
+        if (colon < 0) return "";
+        int i = colon + 1;
+        while (i < json.length() && Character.isWhitespace(json.charAt(i))) i++;
+        if (i >= json.length() || json.charAt(i) != '{') return "";
+        return extractBalancedObject(json, i);
+    }
+
+    /** Extracts the top-level members of a JSON object (e.g. ai.channels) as key -> raw value JSON (object/string/etc, unparsed). */
+    static Map<String, String> extractObjectMembers(String objectJson) {
+        Map<String, String> out = new HashMap<>();
+        if (objectJson == null) return out;
+        int open = objectJson.indexOf('{');
+        if (open < 0) return out;
+        int i = open + 1;
+        int n = objectJson.length();
+        while (i < n) {
+            while (i < n && Character.isWhitespace(objectJson.charAt(i))) i++;
+            if (i >= n || objectJson.charAt(i) == '}') break;
+            if (objectJson.charAt(i) == ',') { i++; continue; }
+            if (objectJson.charAt(i) != '"') { i++; continue; }
+            // read key
+            int keyStart = i + 1;
+            int j = keyStart;
+            StringBuilder key = new StringBuilder();
+            boolean esc = false;
+            while (j < n) {
+                char c = objectJson.charAt(j);
+                if (esc) { key.append(c); esc = false; j++; continue; }
+                if (c == '\\') { esc = true; j++; continue; }
+                if (c == '"') { j++; break; }
+                key.append(c);
+                j++;
+            }
+            int colon = objectJson.indexOf(':', j);
+            if (colon < 0) break;
+            int v = colon + 1;
+            while (v < n && Character.isWhitespace(objectJson.charAt(v))) v++;
+            if (v >= n) break;
+            String value;
+            char vc = objectJson.charAt(v);
+            if (vc == '{') {
+                value = extractBalancedObject(objectJson, v);
+                i = v + value.length();
+            } else if (vc == '"') {
+                int vs = v + 1;
+                int ve = vs;
+                boolean esc2 = false;
+                while (ve < n) {
+                    char c = objectJson.charAt(ve);
+                    if (esc2) { esc2 = false; ve++; continue; }
+                    if (c == '\\') { esc2 = true; ve++; continue; }
+                    if (c == '"') break;
+                    ve++;
+                }
+                value = objectJson.substring(v, Math.min(ve + 1, n));
+                i = v + value.length();
+            } else {
+                int ve = v;
+                while (ve < n && objectJson.charAt(ve) != ',' && objectJson.charAt(ve) != '}') ve++;
+                value = objectJson.substring(v, ve);
+                i = ve;
+            }
+            out.put(key.toString(), value);
+        }
+        return out;
+    }
+
+    private static String extractBalancedObject(String json, int braceStart) {
+        int depth = 0;
+        boolean inStr = false;
+        boolean esc = false;
+        for (int i = braceStart; i < json.length(); i++) {
+            char ch = json.charAt(i);
+            if (inStr) {
+                if (esc) esc = false;
+                else if (ch == '\\') esc = true;
+                else if (ch == '"') inStr = false;
+                continue;
+            }
+            if (ch == '"') inStr = true;
+            else if (ch == '{') depth++;
+            else if (ch == '}') {
+                depth--;
+                if (depth == 0) {
+                    return json.substring(braceStart, i + 1);
+                }
+            }
+        }
+        return "";
+    }
+
     /** Extracts each top-level object inside a JSON array field, e.g. projects / roles. */
     static List<String> extractObjectArray(String json, String arrayKey) {
         List<String> out = new ArrayList<>();

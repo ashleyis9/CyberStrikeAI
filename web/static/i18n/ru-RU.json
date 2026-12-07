@@ -1023,11 +1023,13 @@
     "reasoningEffortUnset": "Не задано",
     "reasoningReset": "Сбросить настройки рассуждения",
     "reasoningEffortLabels": {
+      "minimal": "Минимальная",
       "low": "Низкая",
       "medium": "Средняя",
       "high": "Высокая",
       "xhigh": "Очень высокая",
-      "max": "ultra"
+      "max": "Максимальная",
+      "ultra": "ultra"
     },
     "reasoningCompactLabel": "Рассуждение",
     "reasoningCompactAria": "Открыть параметры рассуждения модели",

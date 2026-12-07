@@ -124,6 +124,7 @@ function makeReads(session) {
         '/api/external-mcp': { servers: {} },
         '/api/config/tools': { tools: [], total: 0, page: 1, page_size: 20 },
         '/api/config': { ai: { default_channel: '', channels: {} }, tools: [], knowledge: { enabled: false }, c2: { enabled: false } },
+        '/api/enhanced/exec/devices': { active: 'auto', devices: [] },
         '/api/tool-guard': { enabled: true, rules: [] },
         '/api/webshell/connections': { connections: [], total: 0 },
         '/api/c2/listeners': { listeners: [] },

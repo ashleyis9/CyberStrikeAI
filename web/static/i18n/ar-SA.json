@@ -1011,11 +1011,13 @@
     "reasoningEffortUnset": "غير محدَّد",
     "reasoningReset": "إعادة ضبط إعدادات الاستدلال",
     "reasoningEffortLabels": {
+      "minimal": "الحد الأدنى",
       "low": "منخفض",
       "medium": "متوسط",
       "high": "عالٍ",
       "xhigh": "عالٍ جدًا",
-      "max": "ultra"
+      "max": "أقصى",
+      "ultra": "ultra"
     },
     "reasoningCompactLabel": "الاستدلال",
     "reasoningCompactAria": "فتح خيارات استدلال النموذج",

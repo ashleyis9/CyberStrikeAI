@@ -1011,11 +1011,13 @@
     "reasoningEffortUnset": "Unspecified",
     "reasoningReset": "Reset reasoning settings",
     "reasoningEffortLabels": {
+      "minimal": "Minimal",
       "low": "Low",
       "medium": "Medium",
       "high": "High",
       "xhigh": "Extra high",
-      "max": "ultra"
+      "max": "Max",
+      "ultra": "Ultra"
     },
     "reasoningCompactLabel": "Reasoning",
     "reasoningCompactAria": "Open model reasoning options",
@@ -3280,7 +3282,10 @@
       "build": "Build",
       "done": "Complete",
       "version": "Save version information"
-    }
+    },
+    "confirmTitle": "Confirm this update",
+    "confirmBody": "This will pull the latest code from the update source and rebuild it, replacing the running binary. It cannot be undone. Type sure to continue:",
+    "confirmOk": "Confirm update"
   },
   "settingsBasic": {
     "basicTitle": "Basic settings",

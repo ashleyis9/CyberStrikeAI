@@ -71,9 +71,29 @@ public class BurpExtender implements IBurpExtender, IContextMenuFactory {
         if (!options.projectId.isEmpty()) {
             tab.appendProgressToRun(runId, "\n[project] " + options.projectId);
         }
+        if (!options.aiChannelId.isEmpty()) {
+            tab.appendProgressToRun(runId, "\n[channel] " + options.aiChannelId);
+        }
+        if (!options.reasoningMode.isEmpty() || !options.reasoningEffort.isEmpty()) {
+            String mode = options.reasoningMode.isEmpty() ? "default" : options.reasoningMode;
+            String effort = options.reasoningEffort.isEmpty() ? "default" : options.reasoningEffort;
+            tab.appendProgressToRun(runId, "\n[thinking] mode=" + mode + " effort=" + effort);
+        }
+        // Exec device is a GLOBAL server-side setting (per-session needs a core change),
+        // so set it best-effort before streaming; "auto" means leave whatever is active.
+        if (!options.execDevice.isEmpty() && !"auto".equals(options.execDevice)) {
+            try {
+                client.setExecDevice(cfg, token, options.execDevice);
+                tab.appendProgressToRun(runId, "\n[exec-device] " + options.execDevice + " (全局生效)");
+            } catch (Exception ex) {
+                tab.appendProgressToRun(runId, "\n[exec-device] 设置失败: " + ex.getMessage());
+                callbacks.printError("CyberStrikeAI setExecDevice error: " + ex.getMessage());
+            }
+        }
         tab.appendProgressToRun(runId, "\n\n");
 
         client.streamTest(cfg, token, prompt, options.role, options.projectId, options.agentMode,
+                options.aiChannelId, options.reasoningMode, options.reasoningEffort,
                 new CyberStrikeAIClient.StreamListener() {
             @Override
             public void onEvent(String type, String message, String rawJson) {

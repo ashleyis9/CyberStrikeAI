@@ -161,6 +161,60 @@
           </div>
         </div>
       </div>
+      <div class="send-row">
+        <div class="field block">
+          <span class="field-label">Channel</span>
+          <div class="cs-select" data-cs-select="dlg-channel">
+            <input type="hidden" id="dlg-channel" value="">
+            <button type="button" class="cs-select-trigger" aria-haspopup="listbox" aria-expanded="false">
+              <span class="cs-select-value">Loading…</span>
+              <svg class="cs-select-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <ul class="cs-select-menu" role="listbox" hidden></ul>
+          </div>
+        </div>
+        <div class="field block">
+          <span class="field-label">Thinking</span>
+          <div class="cs-select" data-cs-select="dlg-thinking-mode">
+            <input type="hidden" id="dlg-thinking-mode" value="">
+            <button type="button" class="cs-select-trigger" aria-haspopup="listbox" aria-expanded="false">
+              <span class="cs-select-value">Follow default</span>
+              <svg class="cs-select-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <ul class="cs-select-menu" role="listbox" hidden></ul>
+          </div>
+        </div>
+        <div class="field block">
+          <span class="field-label">Strength</span>
+          <div class="cs-select" data-cs-select="dlg-thinking-effort">
+            <input type="hidden" id="dlg-thinking-effort" value="">
+            <button type="button" class="cs-select-trigger" aria-haspopup="listbox" aria-expanded="false">
+              <span class="cs-select-value">Default</span>
+              <svg class="cs-select-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <ul class="cs-select-menu" role="listbox" hidden></ul>
+          </div>
+        </div>
+        <div class="field block">
+          <span class="field-label">Exec device</span>
+          <div class="cs-select" data-cs-select="dlg-exec-device">
+            <input type="hidden" id="dlg-exec-device" value="auto">
+            <button type="button" class="cs-select-trigger" aria-haspopup="listbox" aria-expanded="false">
+              <span class="cs-select-value">Auto</span>
+              <svg class="cs-select-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <ul class="cs-select-menu" role="listbox" hidden></ul>
+          </div>
+        </div>
+      </div>
       <label class="field block">Test instruction (editable for this request)
         <textarea id="dlg-instruction" rows="6"></textarea>
       </label>

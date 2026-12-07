@@ -15,6 +15,14 @@ import (
 	"sync"
 	"time"
 
+	"cyberstrike-ai/enhanced"
+	"cyberstrike-ai/enhanced/ai"
+	"cyberstrike-ai/enhanced/execroute"
+	"cyberstrike-ai/enhanced/logsan"
+	"cyberstrike-ai/enhanced/policy"
+	"cyberstrike-ai/enhanced/reflector"
+	"cyberstrike-ai/enhanced/sandbox"
+	"cyberstrike-ai/enhanced/verifier"
 	"cyberstrike-ai/internal/agent"
 	"cyberstrike-ai/internal/agentruntime"
 	"cyberstrike-ai/internal/audit"
@@ -77,6 +85,12 @@ type App struct {
 	c2Handler          *handler.C2Handler        // C2 REST（与 Manager 生命周期同步）
 	storageHandler     *handler.StorageHandler   // 运行空间占用统计与垃圾清理
 	auditSvc           *audit.Service
+	enhancedCtl        *policy.Controller // enhanced 两开关控制面(档位 + scope)
+	aiRouter           *ai.Router         // enhanced 阶段三: AI 渠道"择优分配"薄层
+	execRouter         *execroute.Router  // enhanced 阶段九: 执行设备路由(VPS/本地节点)
+	reflectorMgr       *reflector.Manager // enhanced 阶段四: 防卡死反思/熔断
+	sandboxEnv         *sandbox.Sandbox   // enhanced 阶段四: 强隔离执行环境
+	verifierEng        *verifier.Verifier // enhanced 阶段四: 交付验收闸门
 }
 
 // New 创建新应用
@@ -161,7 +175,98 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 
 	// 创建MCP服务器（带数据库持久化）
 	mcpServer := mcp.NewServerWithStorage(log.Logger, db)
-	mcpServer.SetToolAuthorizer(mcpToolAuthorizer(db))
+
+	// enhanced 两开关控制面 (档位 + scope)。NewControlPlane 会用初始档位的 toolguard
+	// 配置整体覆盖上游默认规则 (含默认 .gov 拦截), 使两开关成为唯一透明控制面。
+	enhancedBaseDir := strings.TrimSpace(configPath)
+	if enhancedBaseDir == "" {
+		enhancedBaseDir = "."
+	} else {
+		enhancedBaseDir = filepath.Dir(enhancedBaseDir)
+	}
+	enhancedCtl, enhancedWarnings, err := enhanced.NewControlPlane(cfg, toolGuard, enhancedBaseDir)
+	if err != nil {
+		return nil, fmt.Errorf("初始化 enhanced 两开关控制面: %w", err)
+	}
+	for _, w := range enhancedWarnings {
+		log.Logger.Warn("enhanced 两开关配置告警", zap.String("warning", w))
+	}
+
+	// 阶段三: enhanced "AI 自动择优分配"薄层。读取 enhanced/config/ai_router.yaml
+	// (不存在则禁用态空配置, 行为与接入前完全一致, 不强制要求部署方配置)。
+	aiRouterCfg, aiRouterFound, err := ai.LoadRouterConfig(enhancedBaseDir)
+	if err != nil {
+		return nil, fmt.Errorf("加载 enhanced AI 择优路由配置: %w", err)
+	}
+	if !aiRouterFound {
+		log.Logger.Info("未找到 enhanced/config/ai_router.yaml, AI 择优路由层保持未部署状态(仅使用 ai.default_channel)")
+	}
+	aiRouter := ai.NewRouter(aiRouterCfg)
+	handler.EnhancedChannelSelector = aiRouter.Select
+	// 阶段六 item5: 注入"按请求内容自动打任务标签再择优"接入点(未显式指定任务类型时自动分类)。
+	handler.EnhancedChannelSelectorByContent = aiRouter.SelectByContent
+
+	// 阶段九切片2: 执行设备路由薄层。读取 enhanced/config/exec_router.yaml(不存在用默认: relay
+	// admin http://127.0.0.1:7900, 默认选 auto=不约束, 行为与接入前一致)。约束只作用于
+	// 已知执行节点命名空间工具, 对 VPS 内建/其它外部 MCP 不干预。
+	execRouterCfg, execRouterFound, err := execroute.Load(enhancedBaseDir)
+	if err != nil {
+		return nil, fmt.Errorf("加载 enhanced 执行设备路由配置: %w", err)
+	}
+	if !execRouterFound {
+		log.Logger.Info("未找到 enhanced/config/exec_router.yaml, 执行设备路由用默认(auto 不约束)")
+	}
+	execRouter, err := execroute.NewFromConfig(enhancedBaseDir, execRouterCfg)
+	if err != nil {
+		return nil, fmt.Errorf("初始化 enhanced 执行设备路由: %w", err)
+	}
+
+	// 阶段四: 防卡死 Reflector + 强隔离 sandbox + 交付验收 verifier + 日志净化 logsan。
+	// 三者都是独立 enhanced 层, 用初始档位的预设构造, 与两开关档位对齐; 不介入主循环,
+	// 仅各自暴露 /enhanced/* 热切/调用接口 (下方 protected 组注册)。
+	initialGear := string(enhancedCtl.Gear())
+	reflectorMgr := reflector.NewManager(reflector.ConfigForGear(initialGear))
+	sandboxEnv := sandbox.New(sandbox.PolicyForGear(initialGear))
+	// logsan 脱敏器: 把配置里的中转站 key 等已知字面量登记进去, 交付报告出口自动脱敏。
+	logSanitizer := logsan.New()
+	for _, ch := range cfg.AI.Channels {
+		if k := strings.TrimSpace(ch.APIKey); k != "" {
+			logSanitizer.AddLiteral(k)
+		}
+	}
+	// 阶段六 item2: 给 verifier 注入 audit_agent AI 评审器(复用项目 HITL 审计 LLM 配置)。
+	// 未配置审计 LLM 时, 该 AuditFunc 在调用时返回错误, audit 验收项仍显式报 ERROR(与接入前一致);
+	// assert/script 两种标准不受影响。
+	verifierEng := verifier.New(sandboxEnv, buildVerifierAuditFunc(cfg, log.Logger), logSanitizer)
+
+	// 阶段六 item1: 把 reflector 观察器注入 Agent 主循环的可选钩子。注入本身不改变默认行为——
+	// auto-observe 总开关默认关(除非环境变量 CS2K_REFLECTOR_AUTO_OBSERVE 置真), 关闭时钩子为空操作。
+	reflectorMgr.SetVerdictCallback(func(taskID string, d reflector.Decision) {
+		log.Logger.Warn("reflector 自动观察裁决(仅告警, 不停止主循环, 处置仍由人工/编排侧决定)",
+			zap.String("task", taskID),
+			zap.String("verdict", d.Verdict.String()),
+			zap.String("signal", d.Signal),
+			zap.String("reason", d.Reason),
+		)
+	})
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("CS2K_REFLECTOR_AUTO_OBSERVE"))); v == "1" || v == "true" || v == "yes" || v == "on" {
+		reflectorMgr.SetAutoObserve(true)
+		log.Logger.Info("reflector 自动观察已按环境变量 CS2K_REFLECTOR_AUTO_OBSERVE 开启")
+	}
+	agent.ToolObserver = reflectorMgr.ToolObserver()
+
+	// 阶段六 item3: 档位切换自动联动三模块。reflector 换阈值预设、sandbox 换隔离策略;
+	// verifier 复用同一 *sandbox.Sandbox 指针, 对齐 sandbox 即对齐 verifier 的 script 验收后端。
+	// 初始档位已在上方用 initialGear 直接构造对齐, 此回调负责后续运行时热切。
+	enhancedCtl.OnGearChange(func(g policy.Gear) {
+		gs := string(g)
+		reflectorMgr.SetDefaultConfig(reflector.ConfigForGear(gs))
+		sandboxEnv.SetPolicy(sandbox.PolicyForGear(gs))
+		log.Logger.Info("档位切换已联动 reflector/sandbox 预设", zap.String("gear", gs))
+	})
+
+	// 包住上游 mcpToolAuthorizer: 先跑原 RBAC, 再附加 scope 判定 (单槽, 替换会丢 RBAC)。
+	mcpServer.SetToolAuthorizer(enhancedCtl.WrapAuthorizer(mcpToolAuthorizer(db)))
 	mcpServer.SetToolGuard(toolGuard)
 	mcpServer.ConfigureHTTPToolCallTimeoutFromAgentMinutes(cfg.Agent.ToolTimeoutMinutes)
 	mcpServer.ConfigureToolWaitTimeoutSeconds(cfg.Agent.ToolWaitTimeoutSeconds)
@@ -185,7 +290,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 
 	// 创建外部MCP管理器（使用与内部MCP服务器相同的存储）
 	externalMCPMgr := mcp.NewExternalMCPManagerWithStorage(log.Logger, db)
-	externalMCPMgr.SetToolAuthorizer(externalMCPToolAuthorizer())
+	externalMCPMgr.SetToolAuthorizer(enhancedCtl.WrapAuthorizer(execRouter.WrapAuthorizer(externalMCPToolAuthorizer())))
 	externalMCPMgr.SetToolGuard(toolGuard)
 	externalMCPMgr.ConfigureToolWaitTimeoutSeconds(cfg.Agent.ToolWaitTimeoutSeconds)
 	externalMCPMgr.ConfigureToolResultMaxBytes(cfg.MultiAgent.Runtime.ReductionMaxLengthForTruncEffective())
@@ -539,6 +644,12 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		c2Handler:          c2Handler,
 		storageHandler:     storageHandler,
 		auditSvc:           auditSvc,
+		enhancedCtl:        enhancedCtl,
+		aiRouter:           aiRouter,
+		execRouter:         execRouter,
+		reflectorMgr:       reflectorMgr,
+		sandboxEnv:         sandboxEnv,
+		verifierEng:        verifierEng,
 	}
 	// 飞书/钉钉长连接（无需公网），启用时在后台启动；后续前端应用配置时会通过 RestartRobotConnections 重启
 	app.startRobotConnections()
@@ -1062,6 +1173,16 @@ func setupRoutes(
 		protected.POST("/hitl/dismiss", agentHandler.DismissHITLInterrupt)
 		protected.GET("/hitl/config/:conversationId", agentHandler.GetHITLConversationConfig)
 		protected.PUT("/hitl/config", agentHandler.UpsertHITLConversationConfig)
+		// enhanced 两开关热切接口 (档位 / scope / 状态)
+		app.enhancedCtl.RegisterRoutes(protected)
+		// enhanced 阶段三: AI 择优路由热切接口 (查看/热切渠道画像 + 手动试跑)
+		app.aiRouter.RegisterRoutes(protected, app.config)
+		// enhanced 阶段九: 执行设备列表/备注名/选择接口
+		app.execRouter.RegisterRoutes(protected)
+		// enhanced 阶段四: 防卡死 / 沙箱 / 交付验收 的运行时接口
+		app.reflectorMgr.RegisterRoutes(protected)
+		app.sandboxEnv.RegisterRoutes(protected)
+		app.verifierEng.RegisterRoutes(protected)
 		protected.GET("/hitl/tool-whitelist", agentHandler.GetHITLGlobalToolWhitelist)
 		protected.PUT("/hitl/tool-whitelist", agentHandler.SetHITLGlobalToolWhitelist)
 		protected.POST("/hitl/tool-whitelist", agentHandler.MergeHITLGlobalToolWhitelist)

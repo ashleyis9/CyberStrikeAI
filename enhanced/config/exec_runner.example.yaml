@@ -1,0 +1,129 @@
+# cs2k-runner node 配置样例 (放在本地执行节点上)
+#
+#   cs2k-runner node --config exec_runner.yaml
+#
+# 节点**只出站**拨到 relay 的公网 mTLS 端口, 本机零入站监听口。
+
+# 节点展示名。真实身份以 mTLS 证书 CN 为准 (见下方 tls.cert 的 CN), 二者建议一致。
+name: node_home
+
+# VPS 上 relay 的公网地址。
+relay_addr: "vps.example.com:7443"
+# 校验 relay 服务端证书用的名字 (relay 证书的 SAN/CN)。省略则用 relay_addr 的主机名。
+server_name: "vps.example.com"
+
+# mTLS 证书材料 (由 cs2k-runner gen-ca / gen-cert 生成)。
+tls:
+  ca: "./pki/ca.crt"          # 签发双方证书的红队自建 CA
+  cert: "./pki/node_home.crt" # 本节点证书 (CN=node_home)
+  key: "./pki/node_home.key"  # 本节点私钥
+
+# 白名单工具清单 (见 exec_tools.example.yaml)。
+tools_file: "./exec_tools.yaml"
+
+# 执行后端 (阶段四沙箱) 策略。渗透工具默认允许网络。
+sandbox:
+  prefer_process: false          # true=即使有 Docker 也用进程后端 (调试/无 Docker 环境)
+  allow_process_fallback: true   # Docker 不可用时回退进程后端
+  default_image: ""              # Docker 默认镜像 (空=沙箱默认; 建议用预装工具集镜像, 见切片4)
+  default_timeout_seconds: 300   # 工具默认墙钟超时
+
+# ---- 出口代理 (切片3) ----
+# 工具出站走哪个出口。省略/direct = 直连(节点本地 IP)。
+# 硬限制: 代理只罩应用层/connect 类流量(HTTP、TCP connect 扫描等);
+#   nmap -sS 等原始 SYN/底层包扫描穿不过代理, 只能靠节点整机挂 VPN 改出口 IP。
+egress:
+  mode: "direct"   # direct | fixed | rotating | tor
+  # mode: fixed 时:
+  # mode: "fixed"
+  # fixed: "socks5://user:pass@127.0.0.1:1080"   # 或 http://host:port
+  #
+  # mode: rotating 时(二选一):
+  # mode: "rotating"
+  # rotating:
+  #   gateway: "http://rotate.example.com:8000"  # 轮询网关(每连接自动换 IP)
+  #   # 或"提取URL型":访问刷新 URL 换新 IP
+  #   refresh_url: "http://api.proxyvendor.com/get?token=XXX"
+  #   refresh_format: "line"   # line(ip:port 或整行URL, 默认) | json
+  #   json_field: "data.proxy" # refresh_format=json 时取哪个字段
+  #   scheme: "http"           # 提取结果是裸 ip:port 时包成的 scheme
+  # max_retries: 2             # 被封(超时骤增/403/封禁特征/连接重置)自动换 IP 重试次数
+  #
+  # mode: tor 时(本地需跑 Tor):
+  # mode: "tor"
+  # tor:
+  #   socks: "127.0.0.1:9050"
+  #   control_addr: "127.0.0.1:9051"
+  #   control_password: "你的torrc明文口令"  # 对应 torrc 的 HashedControlPassword; 空=无认证
+
+# ---- 缺工具自动安装 (切片4) ----
+# 节点缺某工具时按清单(exec_tools.yaml 的 source/version/checksum)自动安装。
+# 供应链安全第一: 默认关闭; 只认 apt/go/docker/url 来源; url 必须带 sha256 且主机在白名单内;
+# go 必须锁版本; 推荐生产路径=执行节点直接用预装常用工具集的 Docker 镜像, 清单只补长尾冷门工具。
+provision:
+  enabled: false          # 总开关, 默认关(不主动乱装)
+  on_demand: false        # true=工具调用前按需装; false=仅启动时 preflight 检查/安装
+  trusted_url_hosts: []   # url 源允许的下载主机白名单(精确主机名), 空=禁所有 url 源
+  install_dir: "/usr/local/bin"  # url 源二进制落地目录(需在工具执行 PATH 内)
+  #
+  # ---- 网络层出口 (高级, 修"原始包扫描也隐藏 IP") ----
+  # 让工具容器共享一个 sidecar 容器的网络命名空间, 连 nmap -sS 原始包也从该出口走。
+  # 需 Docker 后端 (进程后端会 fail-closed 拒绝, 防真实 IP 泄露)。sidecar 由你自己先跑起来。
+  #
+  # mode: vpn 全保真整机出口 (首选):
+  # mode: "vpn"
+  # vpn:
+  #   sidecar_container: "cs2k-vpn"   # 先跑一个 WireGuard/gluetun 容器, 名字填这里
+  # 例(gluetun, 你在节点上先起):
+  #   docker run -d --name cs2k-vpn --cap-add=NET_ADMIN \
+  #     -e VPN_SERVICE_PROVIDER=... -e WIREGUARD_PRIVATE_KEY=... qmcgaw/gluetun
+  # 然后工具容器会以 --network container:cs2k-vpn 跑, 原始 SYN 也从 VPN IP 出去。
+  #
+  # mode: tun2socks 把已有 SOCKS/轮询代理变成全局 tun (所有流量含原始包走该代理):
+  # mode: "tun2socks"
+  # tun2socks:
+  #   sidecar_container: "cs2k-t2s"   # 先跑一个 tun2socks 容器(指向你的 SOCKS/轮询代理)
+  # 注意: 原始 SYN 经 TCP 代理会退化成 connect 扫描语义 + 性能下降; 要全保真原始扫描用 vpn。
+
+  # 出口自检 (强烈建议开): 节点启动时经配置的出口打一次 IP-echo, 确认出口 IP ≠ 节点真实 IP。
+  # 验证不过(出口 IP 等于真实 IP = 泄露, 或探测失败)默认拒绝启动, 绝不从真实 IP 出站。
+  # 云端联调不了真 VPN, 你在自己机器上一跑启动日志就会报出口是否真的生效。
+  # preflight:
+  #   echo_url: "https://api.ipify.org"   # 返回"调用方公网 IP"的端点(自建或公共, 由你选); 空=不自检
+  #   require: true                        # true(默认)=不过就 fail-closed 拒绝启动; false=只告警放行
+  #   # probe_cmd: "curl -fsS {{url}}"     # 仅 vpn/tun2socks: 在沙箱里取出口 IP 的命令({{url}} 占位), 默认 curl
+  #   # timeout_seconds: 15
+
+# ============================================================================
+# 逐主机权限开关 (trust, 阶段十) —— 全部可选, 省略整段即用安全默认。
+# ============================================================================
+# 默认: 节点处于**锁死模式**(只跑白名单工具, 无裸 shell, 全程沙箱, 隧道只出不入,
+#       被黑也驱动不了 VPS、越不出白名单)。用户在对话窗口输入
+#         @<节点编号> trust_on
+#       才把该节点提升为**全权限模式**(允许本机裸 shell / 任意命令, 用于渗透拟真);
+#         @<节点编号> trust_off
+#       回落锁死。节点编号 = 本节点的证书 CN(= name), 寻址用, 稳定不可改。
+#
+# 安全铁律(本段配置相关):
+#   - trust 只能由用户经对话指令发起(HITL), 节点作为 MCP server 无法给自己授 trust。
+#   - 隧道仍只出不入; 被 trust 的节点一旦被黑, 仍然驱动不了 VPS(反向过滤不受 trust 影响)。
+#   - 重启即回落: trust 只在内存, 节点重启/重连后恢复锁死。
+#
+# trust:
+#   # 运营者一票否决: false = 本机永远锁死, 任何远程 trust_on 都被拒绝(默认 true)。
+#   remotely_toggleable: true
+#   # 可选超时自动回落(更安全): trust_on 后 N 秒自动 trust_off; 0 = 不自动回落。
+#   default_ttl_seconds: 0
+#   # trust 单次最长有效期(秒); 显式/默认 ttl 都会被夹到此值; 0 = 不设上限。
+#   max_duration_seconds: 0
+#   shell:
+#     enabled: true          # 是否暴露受 trust 门控的裸 shell 工具(默认 true)
+#     name: "shell"          # 工具名(节点命名空间下 = <编号>::shell)
+#     # command: ["/bin/sh", "-c"]   # 执行前缀; Windows 默认 ["cmd","/c"]
+#     # work_dir: ""         # 命令工作目录; 空 = runner 进程当前目录(全主机视角)
+#     timeout_seconds: 600   # 单条命令墙钟超时
+#     max_output_bytes: 1048576
+#
+# trust 审计日志(JSONL): 每次 trust_on/off/expire + trusted 期间执行的每条裸命令都记一行。
+# 空 = cs2k-trust-audit.log(runner 工作目录)。
+# trust_audit_file: "cs2k-trust-audit.log"

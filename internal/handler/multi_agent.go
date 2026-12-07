@@ -162,7 +162,7 @@ func (h *AgentHandler) MultiAgentLoopStream(c *gin.Context) {
 
 	stopKeepalive := runSSEKeepalive(c, &sseWriteMu)
 	defer stopKeepalive()
-	runCfg, _, err := h.configForAIChannel(req.AIChannelID)
+	runCfg, _, err := h.configForAIChannel(req.AIChannelID, req.Message) // 阶段六 item5: 传内容供自动任务分类
 	if err != nil {
 		sendEvent("error", err.Error(), nil)
 		sendEvent("done", "", map[string]interface{}{"conversationId": conversationID})

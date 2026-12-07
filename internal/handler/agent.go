@@ -390,7 +390,8 @@ type ChatAttachment struct {
 type ChatReasoningRequest struct {
 	// Mode: default（跟随系统）| off | on | auto
 	Mode string `json:"mode,omitempty"`
-	// Effort: low | medium | high | max | xhigh（原样下发；不同网关最高档命名不同）。空表示不指定。
+	// Effort: minimal | low | medium | high | xhigh | max | ultra（原样下发；不同网关最高档命名不同，
+	// xhigh/max/ultra 为扩展档位，网关/模型不支持时通常被直接忽略）。空表示不指定。
 	Effort string `json:"effort,omitempty"`
 }
 
@@ -416,11 +417,54 @@ type ChatRequest struct {
 	Orchestration string `json:"orchestration,omitempty"`
 }
 
-func (h *AgentHandler) configForAIChannel(channelID string) (*config.Config, string, error) {
+// EnhancedChannelSelector 是 enhanced/ai 择优路由层的唯一接入点(由 app.go 在启动时注入;
+// 未接入或路由未启用时为 nil/返回 ok=false,行为与接入前完全一致,不影响显式指定的 aiChannelId)。
+// 签名: (当前配置, 任务类型标签) -> (选中的 channel ID, 是否选中)。
+var EnhancedChannelSelector func(cfg *config.Config, taskType string) (string, bool)
+
+// EnhancedChannelSelectorByContent 是阶段六 item5 的"按请求内容自动打任务标签再择优"接入点
+// (由 app.go 注入; 未注入时为 nil, 行为与接入前一致)。仅当调用方用 auto 且未显式给任务类型、
+// 又提供了请求内容时才会用到; 它内部自动分类任务类型后再择优。
+var EnhancedChannelSelectorByContent func(cfg *config.Config, content string) (string, bool)
+
+// configForAIChannel 解析会话级 AI 通道。taskContent 可选: 传入本次请求的自然语言内容, 供
+// enhanced 层在 auto 且未显式指定任务类型时自动分类(阶段六 item5); 不传则沿用旧行为。
+func (h *AgentHandler) configForAIChannel(channelID string, taskContent ...string) (*config.Config, string, error) {
 	if h == nil || h.config == nil {
 		return nil, "", fmt.Errorf("服务器配置未加载")
 	}
-	oa, resolvedID, ok := h.config.ResolveAIChannel(channelID)
+	resolveID := channelID
+	// 仅当调用方没有显式指定通道,或显式要求 "auto"/"auto:<taskType>"(如 "auto:recon")时,
+	// 才交给 enhanced 层择优路由挑选; 其余情况(显式 channelID)完全不受影响。
+	if EnhancedChannelSelector != nil {
+		trimmed := strings.TrimSpace(channelID)
+		lower := strings.ToLower(trimmed)
+		if trimmed == "" || lower == "auto" || strings.HasPrefix(lower, "auto:") {
+			taskType := ""
+			if strings.HasPrefix(lower, "auto:") {
+				taskType = strings.TrimSpace(trimmed[len("auto:"):])
+			}
+			content := ""
+			if len(taskContent) > 0 {
+				content = strings.TrimSpace(taskContent[0])
+			}
+			var sel string
+			var ok bool
+			// 阶段六 item5: 未显式给任务类型但有请求内容时, 按内容自动分类再择优; 否则走原路径。
+			if taskType == "" && content != "" && EnhancedChannelSelectorByContent != nil {
+				sel, ok = EnhancedChannelSelectorByContent(h.config, content)
+			} else {
+				sel, ok = EnhancedChannelSelector(h.config, taskType)
+			}
+			if ok && strings.TrimSpace(sel) != "" {
+				resolveID = sel
+			} else {
+				// 择优失败(未配置/未启用/无候选渠道): 回落默认通道, 不把字面量 "auto" 当作通道 ID 去查。
+				resolveID = ""
+			}
+		}
+	}
+	oa, resolvedID, ok := h.config.ResolveAIChannel(resolveID)
 	if !ok {
 		return nil, resolvedID, fmt.Errorf("AI 通道不存在: %s", resolvedID)
 	}
@@ -784,16 +828,18 @@ func (h *AgentHandler) finalizeRobotAgentSuccess(taskCtx context.Context, assist
 
 func (h *AgentHandler) runRobotAgentSingleWithRetry(
 	taskCtx context.Context,
+	runCfg *config.Config,
 	conversationID, finalMessage string,
 	history []agent.ChatMessage,
 	roleTools []string,
 	progressCallback agent.ProgressCallback,
+	reasoningIntent *reasoning.ClientIntent,
 	assistantMessageID string,
 	taskStatus *string,
 ) (string, string, error) {
 	resultMA, errMA := multiagent.RunSingleAgent(
-		taskCtx, h.config, &h.config.MultiAgent, h.agent, h.db, h.logger,
-		conversationID, h.conversationProjectID(conversationID), finalMessage, history, roleTools, progressCallback, nil, h.agentSessionContextBlock(conversationID),
+		taskCtx, runCfg, &runCfg.MultiAgent, h.agent, h.db, h.logger,
+		conversationID, h.conversationProjectID(conversationID), finalMessage, history, roleTools, progressCallback, reasoningIntent, h.agentSessionContextBlock(conversationID),
 	)
 	if errMA != nil {
 		*taskStatus = "failed"
@@ -806,17 +852,19 @@ func (h *AgentHandler) runRobotAgentSingleWithRetry(
 
 func (h *AgentHandler) runRobotMultiAgentWithRetry(
 	taskCtx context.Context,
+	runCfg *config.Config,
 	conversationID, finalMessage, orchestration string,
 	history []agent.ChatMessage,
 	roleTools []string,
 	progressCallback agent.ProgressCallback,
+	reasoningIntent *reasoning.ClientIntent,
 	assistantMessageID string,
 	taskStatus *string,
 ) (string, string, error) {
 	resultMA, errMA := multiagent.RunMultiAgent(
-		taskCtx, h.config, &h.config.MultiAgent, h.agent, h.db, h.logger,
+		taskCtx, runCfg, &runCfg.MultiAgent, h.agent, h.db, h.logger,
 		conversationID, h.conversationProjectID(conversationID), finalMessage, history, roleTools, progressCallback,
-		h.agentsMarkdownDir, orchestration, nil, h.agentSessionContextBlock(conversationID),
+		h.agentsMarkdownDir, orchestration, reasoningIntent, h.agentSessionContextBlock(conversationID),
 	)
 	if errMA != nil {
 		*taskStatus = "failed"
@@ -828,13 +876,24 @@ func (h *AgentHandler) runRobotMultiAgentWithRetry(
 }
 
 // ProcessMessageForRobot 供机器人（企业微信/钉钉/飞书）调用：Agent 单/多代理执行路径（含 progressCallback、过程详情），仅不发送 SSE，最后返回完整回复
-func (h *AgentHandler) ProcessMessageForRobot(ctx context.Context, platform string, principal authctx.Principal, conversationID, message, role, agentMode string) (response string, convID string, err error) {
+// ProcessMessageForRobot 的 aiChannelID/reasoningMode/reasoningEffort 为机器人会话级覆盖（由「渠道」「思考」
+// 指令设置，持久化在 robot_session_prefs，与 /api/agent(-loop)/stream 的 aiChannelId/reasoning 字段同源）；
+// 均为空表示不覆盖，沿用渠道默认配置（与 Web 端 ChatRequest 语义一致）。
+func (h *AgentHandler) ProcessMessageForRobot(ctx context.Context, platform string, principal authctx.Principal, conversationID, message, role, agentMode, aiChannelID, reasoningMode, reasoningEffort string) (response string, convID string, err error) {
 	ownerUserID := strings.TrimSpace(principal.UserID)
 	if ownerUserID == "" {
 		return "", "", fmt.Errorf("authenticated robot principal is required")
 	}
 	if !principal.HasPermission("agent:execute") || !principal.HasPermission("chat:read") || !principal.HasPermission("chat:write") {
 		return "", "", fmt.Errorf("机器人账号缺少 agent:execute、chat:read 或 chat:write 权限")
+	}
+	runCfg, _, err := h.configForAIChannel(aiChannelID, message)
+	if err != nil {
+		return "", "", fmt.Errorf("AI 渠道解析失败: %w", err)
+	}
+	var reasoningIntent *reasoning.ClientIntent
+	if strings.TrimSpace(reasoningMode) != "" || strings.TrimSpace(reasoningEffort) != "" {
+		reasoningIntent = &reasoning.ClientIntent{Mode: reasoningMode, Effort: reasoningEffort}
 	}
 	ctx = authctx.WithPrincipal(ctx, principal)
 	if conversationID == "" {
@@ -928,13 +987,13 @@ func (h *AgentHandler) ProcessMessageForRobot(ctx context.Context, platform stri
 	}
 	switch robotMode {
 	case "single":
-		return h.runRobotAgentSingleWithRetry(taskCtx, conversationID, finalMessage, agentHistoryMessages, roleTools, progressCallback, assistantMessageID, &taskStatus)
+		return h.runRobotAgentSingleWithRetry(taskCtx, runCfg, conversationID, finalMessage, agentHistoryMessages, roleTools, progressCallback, reasoningIntent, assistantMessageID, &taskStatus)
 	case "deep", "plan_execute", "supervisor":
-		if h.config == nil || !h.config.MultiAgent.Enabled {
+		if runCfg == nil || !runCfg.MultiAgent.Enabled {
 			taskStatus = "failed"
 			return "", conversationID, fmt.Errorf("机器人对话模式 %s 需要启用 Agent 多代理", robotMode)
 		}
-		return h.runRobotMultiAgentWithRetry(taskCtx, conversationID, finalMessage, robotMode, agentHistoryMessages, roleTools, progressCallback, assistantMessageID, &taskStatus)
+		return h.runRobotMultiAgentWithRetry(taskCtx, runCfg, conversationID, finalMessage, robotMode, agentHistoryMessages, roleTools, progressCallback, reasoningIntent, assistantMessageID, &taskStatus)
 	}
 
 	taskStatus = "failed"

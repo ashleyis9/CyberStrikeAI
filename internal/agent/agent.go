@@ -60,6 +60,33 @@ func ConversationIDFromContext(ctx context.Context) string {
 	return agentConversationIDFromContext(ctx)
 }
 
+// ToolObserver 是 enhanced 层(阶段六 item1)可选的"每步工具调用观察者"钩子。
+//
+// 设计契约(务必最小侵入、带开关、默认行为不变):
+//   - 默认 nil。nil 时 executeToolViaMCP 行为与接入前逐字节一致, 不产生任何副作用。
+//   - 由 app.go 在启动时注入 reflector 观察器(内部还有一道 auto-observe 原子开关, 默认关)。
+//   - 它只"观察", 绝不改变主循环控制流: 无返回值, Agent 不会因它的任何裁决而停止或改道。
+//     熔断/换策略的"处置"仍由编排侧/HTTP 读取 reflector 状态后决定(保持与接入前相同的路径)。
+//   - 回调里任何 panic 都会被下方 recover 吞掉, 不波及工具执行。
+//
+// 参数: 本次工具调用的对话 ID、工具名、参数、是否出错、是否被风控拦截、结果文本。
+var ToolObserver func(ctx context.Context, conversationID, toolName string, args map[string]interface{}, isError, blocked bool, result string)
+
+// observeToolCall 在每次工具调用返回前安全地喂给可选观察者。defer 调用, 保证无论从哪个
+// return 分支返回都只上报一次, 且 panic 不外泄。res 为 nil 时不上报。
+func (a *Agent) observeToolCall(ctx context.Context, toolName string, args map[string]interface{}, res *ToolExecutionResult) {
+	obs := ToolObserver
+	if obs == nil || res == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil && a.logger != nil {
+			a.logger.Warn("ToolObserver 回调 panic 已忽略(不影响工具执行)", zap.Any("recover", r))
+		}
+	}()
+	obs(ctx, agentConversationIDFromContext(ctx), toolName, args, res.IsError, res.Blocked, res.Result)
+}
+
 // NewAgent 创建新的Agent
 func NewAgent(cfg *config.OpenAIConfig, agentCfg *config.AgentConfig, mcpServer *mcp.Server, externalMCPMgr *mcp.ExternalMCPManager, logger *zap.Logger, maxIterations int) *Agent {
 	// 如果 maxIterations 为 0 或负数，使用默认值 30
@@ -530,11 +557,15 @@ func buildToolFailureMessage(toolName, detail string, err error) string {
 
 // executeToolViaMCP 通过MCP执行工具
 // 即使工具执行失败，也返回结果而不是错误，让AI能够处理错误情况
-func (a *Agent) executeToolViaMCP(ctx context.Context, toolName string, args map[string]interface{}) (*ToolExecutionResult, error) {
+func (a *Agent) executeToolViaMCP(ctx context.Context, toolName string, args map[string]interface{}) (execResult *ToolExecutionResult, execErr error) {
 	a.logger.Info("通过MCP执行工具",
 		zap.String("tool", toolName),
 		zap.Any("args", args),
 	)
+
+	// 阶段六 item1: 工具调用返回前喂给可选观察者(reflector)。defer 保证所有 return 分支
+	// 都只上报一次; 钩子未注入(nil)时此处为纯 nil 判断, 零行为变化。
+	defer func() { a.observeToolCall(ctx, toolName, args, execResult) }()
 
 	// 如果是record_vulnerability工具，自动添加conversation_id
 	if toolName == builtin.ToolRecordVulnerability {

@@ -22,6 +22,26 @@ import { useConversationActions } from './useConversationActions';
 import { useModelPreferences } from './useModelPreferences';
 import './page.css';
 
+// 阶段十: 解析对话窗口里的逐主机权限指令 `@<节点编号> trust_on|trust_off [时长]`。
+// 节点编号允许字母/数字/点/下划线/连字符; 时长支持 30s / 30m / 2h / 1800(秒)。
+const TRUST_CMD_RE = /^@([A-Za-z0-9][A-Za-z0-9._-]*)\s+trust_(on|off)(?:\s+(\d+)\s*([smh]?))?\s*$/i;
+
+function isTrustCommand(text) {
+    return TRUST_CMD_RE.test(text.trim());
+}
+
+function parseTrustCommand(text) {
+    const m = TRUST_CMD_RE.exec(text.trim());
+    if (!m) return null;
+    const [, device, action, num, unit] = m;
+    let ttlSeconds = 0;
+    if (num) {
+        const n = parseInt(num, 10);
+        ttlSeconds = unit === 'm' ? n * 60 : unit === 'h' ? n * 3600 : n; // 默认秒
+    }
+    return { device, action: action.toLowerCase(), ttlSeconds };
+}
+
 const { Text } = Typography;
 
 const PAGE_SIZE = 20;
@@ -472,7 +492,43 @@ export default function Page() {
         });
     }, [conversationId, setStoredRole]);
 
+    // 阶段十: 在对话窗口输入 `@<节点编号> trust_on/off [时长]` 直接切换该节点的权限档,
+    // 不走 LLM。时长支持 30m / 1h / 1800(秒), 省略=节点默认(可配自动回落)。
+    const handleTrustCommand = useCallback(async (text) => {
+        const parsed = parseTrustCommand(text);
+        if (!parsed) return false;
+        if (!canWrite) {
+            toastWarning(t('chat.trustNoPerm', null, '没有权限切换执行节点权限'));
+            return true;
+        }
+        const id = conversationRef.current;
+        updateComposer(id, current => ({ ...current, draft: '' }));
+        try {
+            const resp = await api.post('/enhanced/exec/trust', {
+                device: parsed.device,
+                action: parsed.action,
+                ttl_seconds: parsed.ttlSeconds || 0,
+                conversation_id: id || ''
+            });
+            const r = resp?.result || {};
+            const on = parsed.action === 'on';
+            let msg = on
+                ? t('chat.trustOnOk', null, `✅ 节点 ${parsed.device} 已进入【全权限】模式（裸 shell 可用）`)
+                : t('chat.trustOffOk', null, `🔒 节点 ${parsed.device} 已回落【锁死】模式`);
+            if (on && r.expires_at) {
+                const when = new Date(r.expires_at).toLocaleString();
+                msg += t('chat.trustExpiresAt', null, `，将于 ${when} 自动回落`);
+            }
+            toastSuccess(msg);
+        } catch (e) {
+            toastError(e, t('chat.trustFailed', null, `切换节点 ${parsed.device} 权限失败`));
+        }
+        return true;
+    }, [canWrite, t, updateComposer]);
+
     const submit = useCallback(() => {
+        const rawText = draft.trim();
+        if (rawText && isTrustCommand(rawText)) { handleTrustCommand(rawText); return; }
         if (!canWrite || !canExecute || sending || backgroundRunning || checkingRun || projectSaving || model.waitingForChannel || !roleResolved) return;
         const text = draft.trim();
         if (!text && !attachments.length) {
@@ -512,7 +568,7 @@ export default function Page() {
             ...model.request,
             hitl: !conversationId && canDecideHitl ? draftHitl || undefined : undefined
         });
-    }, [attachments, backgroundRunning, canWrite, canExecute, canDecideHitl, checkingRun, conversationId, draft, draftHitl, mode, model, newProjectId, projectSaving, resetRun, role, roleResolved, run, sending, t, updateComposer]);
+    }, [attachments, backgroundRunning, canWrite, canExecute, canDecideHitl, checkingRun, conversationId, draft, draftHitl, handleTrustCommand, mode, model, newProjectId, projectSaving, resetRun, role, roleResolved, run, sending, t, updateComposer]);
 
     // 漏洞页创建复测分支后跳转过来：自动发出服务端已解析的复测提示词（一键执行）。
     const retestAutoSentRef = useRef(new Set());
@@ -725,6 +781,7 @@ export default function Page() {
                         roleDisabled={!roleResolved}
                         model={model}
                         canReadConfig={canReadConfig}
+                        conversationId={conversationId}
                         onOpenHitl={canReadHitl ? () => setHitlOpen(true) : undefined}
                         attachments={attachments}
                         onPickFiles={uploadFiles}

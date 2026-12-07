@@ -86,6 +86,75 @@ final class CyberStrikeAIClient {
         }
     }
 
+    static final class ChannelOption {
+        final String id;
+        final String label;
+
+        ChannelOption(String id, String label) {
+            this.id = id == null ? "" : id;
+            this.label = label == null || label.isEmpty() ? (this.id.isEmpty() ? "默认" : this.id) : label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    /** Thinking mode: follow channel default, force off, force on. Empty id = follow default. */
+    static final class ReasoningOption {
+        final String id;
+        final String label;
+
+        ReasoningOption(String id, String label) {
+            this.id = id == null ? "" : id;
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    static final ReasoningOption[] REASONING_MODES = {
+            new ReasoningOption("", "跟随默认"),
+            new ReasoningOption("off", "关闭"),
+            new ReasoningOption("on", "开启"),
+    };
+
+    /** Thinking strength, 8 levels; must match Web/browser-extension REASONING_EFFORTS. */
+    static final ReasoningOption[] REASONING_EFFORTS = {
+            new ReasoningOption("", "默认"),
+            new ReasoningOption("minimal", "Minimal"),
+            new ReasoningOption("low", "Low"),
+            new ReasoningOption("medium", "Medium"),
+            new ReasoningOption("high", "High"),
+            new ReasoningOption("xhigh", "X-High"),
+            new ReasoningOption("max", "Max"),
+            new ReasoningOption("ultra", "Ultra"),
+    };
+
+    /**
+     * Execution device: VPS (brain) or a local execution node.
+     * {@code id} is "auto" / "vps" / node name; this maps to the global
+     * server-side selection via PUT /api/enhanced/exec/select.
+     */
+    static final class ExecDevice {
+        final String id;
+        final String label;
+
+        ExecDevice(String id, String label) {
+            this.id = id == null ? "" : id;
+            this.label = label == null || label.isEmpty() ? (this.id.isEmpty() ? "Auto" : this.id) : label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
     interface StreamListener {
         void onEvent(String type, String message, String rawJson);
         void onError(String message, Exception e);
@@ -276,6 +345,100 @@ final class CyberStrikeAIClient {
         return out;
     }
 
+    List<ChannelOption> fetchAIChannels(Config cfg, String token) throws IOException {
+        String resp = authorizedGet(cfg.baseUrl, token, "/api/config");
+        List<ChannelOption> out = new ArrayList<>();
+        out.add(new ChannelOption("", "默认"));
+        String aiObj = SimpleJson.extractObjectField(resp, "ai");
+        if (aiObj.isEmpty()) return out;
+        String defaultChannel = SimpleJson.extractStringField(aiObj, "default_channel");
+        String channelsObj = SimpleJson.extractObjectField(aiObj, "channels");
+        Map<String, String> channels = SimpleJson.extractObjectMembers(channelsObj);
+        List<String> ids = new ArrayList<>(channels.keySet());
+        java.util.Collections.sort(ids);
+        for (String id : ids) {
+            String channelObj = channels.get(id);
+            String name = SimpleJson.extractStringField(channelObj, "name");
+            String model = SimpleJson.extractStringField(channelObj, "model");
+            String label = !name.isEmpty() ? name : (!model.isEmpty() ? model : id);
+            if (id.equals(defaultChannel)) {
+                label = label + "（默认）";
+            }
+            out.add(new ChannelOption(id, label));
+        }
+        return out;
+    }
+
+    /** Reads the currently-active exec device plus the selectable list. */
+    static final class ExecDeviceList {
+        final String active;
+        final List<ExecDevice> items;
+
+        ExecDeviceList(String active, List<ExecDevice> items) {
+            this.active = active == null || active.isEmpty() ? "auto" : active;
+            this.items = items;
+        }
+    }
+
+    ExecDeviceList fetchExecDevices(Config cfg, String token) throws IOException {
+        String resp = authorizedGet(cfg.baseUrl, token, "/api/enhanced/exec/devices");
+        String active = SimpleJson.extractStringField(resp, "active");
+        List<ExecDevice> out = new ArrayList<>();
+        // Synthetic "auto" always first — prefer a node, else VPS.
+        out.add(new ExecDevice("auto", "Auto（优先节点，否则 VPS）"));
+        for (String obj : SimpleJson.extractObjectArray(resp, "devices")) {
+            String id = SimpleJson.extractStringField(obj, "id");
+            if (id.isEmpty()) continue;
+            String display = SimpleJson.extractStringField(obj, "display_name");
+            boolean online = SimpleJson.extractBooleanField(obj, "online", false);
+            String egress = SimpleJson.extractStringField(obj, "egress");
+            String label = display.isEmpty() ? id : display;
+            if (!"vps".equals(id) && !online) {
+                label = label + " · 离线";
+            }
+            if (!egress.isEmpty()) {
+                label = label + " · " + egress;
+            }
+            out.add(new ExecDevice(id, label));
+        }
+        return new ExecDeviceList(active, out);
+    }
+
+    /** Sets the global active exec device. {@code device} = "auto" / "vps" / node name. */
+    void setExecDevice(Config cfg, String token, String device) throws IOException {
+        String d = device == null ? "" : device.trim();
+        if (d.isEmpty()) d = "auto";
+        String body = "{\"device\":\"" + escapeJson(d) + "\"}";
+        authorizedPut(cfg.baseUrl, token, "/api/enhanced/exec/select", body);
+    }
+
+    private String authorizedPut(String baseUrl, String token, String path, String body) throws IOException {
+        URL url = new URL(baseUrl + path);
+        HttpURLConnection conn = SslTrustAll.open(url, AUTH_CONNECT_TIMEOUT_MS, AUTH_READ_TIMEOUT_MS);
+        try {
+            conn.setRequestMethod("PUT");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String resp = readAll(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            if (code < 200 || code >= 300) {
+                String serverError = SimpleJson.extractStringField(resp, "error");
+                if (!serverError.isEmpty()) {
+                    throw new IOException("PUT " + path + " failed (" + code + "): " + serverError);
+                }
+                throw new IOException("PUT " + path + " failed (" + code + ").");
+            }
+            return resp;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
     private String authorizedGet(String baseUrl, String token, String path) throws IOException {
         URL url = new URL(baseUrl + path);
         HttpURLConnection conn = SslTrustAll.open(url, AUTH_CONNECT_TIMEOUT_MS, AUTH_READ_TIMEOUT_MS);
@@ -295,11 +458,12 @@ final class CyberStrikeAIClient {
     }
 
     void streamTest(Config cfg, String token, String message, StreamListener listener) {
-        streamTest(cfg, token, message, "", "", AgentMode.SINGLE, listener);
+        streamTest(cfg, token, message, "", "", AgentMode.SINGLE, "", "", "", listener);
     }
 
     void streamTest(Config cfg, String token, String message, String role, String projectId,
-                    AgentMode agentMode, StreamListener listener) {
+                    AgentMode agentMode, String aiChannelId, String reasoningMode, String reasoningEffort,
+                    StreamListener listener) {
         AgentMode mode = agentMode != null ? agentMode : AgentMode.SINGLE;
         String urlStr = cfg.baseUrl + mode.streamPath;
 
@@ -312,6 +476,17 @@ final class CyberStrikeAIClient {
         }
         if (mode.orchestration != null) {
             payload.put("orchestration", mode.orchestration);
+        }
+        if (aiChannelId != null && !aiChannelId.trim().isEmpty()) {
+            payload.put("aiChannelId", aiChannelId.trim());
+        }
+        String rMode = reasoningMode == null ? "" : reasoningMode.trim();
+        String rEffort = reasoningEffort == null ? "" : reasoningEffort.trim();
+        if (!rMode.isEmpty() || !rEffort.isEmpty()) {
+            Map<String, String> reasoning = new HashMap<>();
+            reasoning.put("mode", rMode);
+            reasoning.put("effort", rEffort);
+            payload.put("reasoning", reasoning);
         }
 
         Thread worker = new Thread(() -> {
@@ -420,6 +595,18 @@ final class CyberStrikeAIClient {
         }
         if (payload.containsKey("orchestration") && payload.get("orchestration") != null) {
             sb.append(",\"orchestration\":\"").append(escapeJson(String.valueOf(payload.get("orchestration")))).append("\"");
+        }
+        if (payload.containsKey("aiChannelId") && payload.get("aiChannelId") != null) {
+            sb.append(",\"aiChannelId\":\"").append(escapeJson(String.valueOf(payload.get("aiChannelId")))).append("\"");
+        }
+        Object reasoningObj = payload.get("reasoning");
+        if (reasoningObj instanceof Map) {
+            @SuppressWarnings("unchecked")
+            Map<String, String> reasoning = (Map<String, String>) reasoningObj;
+            sb.append(",\"reasoning\":{");
+            sb.append("\"mode\":\"").append(escapeJson(reasoning.getOrDefault("mode", ""))).append("\",");
+            sb.append("\"effort\":\"").append(escapeJson(reasoning.getOrDefault("effort", ""))).append("\"");
+            sb.append("}");
         }
         sb.append("}");
         return sb.toString();

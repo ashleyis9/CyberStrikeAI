@@ -999,11 +999,13 @@
     "reasoningEffortUnset": "不指定",
     "reasoningReset": "重置推理设置",
     "reasoningEffortLabels": {
+      "minimal": "最低",
       "low": "低",
       "medium": "中",
       "high": "高",
       "xhigh": "超高",
-      "max": "ultra"
+      "max": "最高",
+      "ultra": "ultra"
     },
     "reasoningCompactLabel": "推理",
     "reasoningCompactAria": "打开模型推理选项",
@@ -3268,7 +3270,10 @@
       "build": "编译",
       "done": "完成",
       "version": "保存版本信息"
-    }
+    },
+    "confirmTitle": "确认执行更新",
+    "confirmBody": "此操作会拉取更新源的最新代码并重新编译，替换当前运行的二进制，过程中不可撤销。请输入 sure 以确认继续：",
+    "confirmOk": "确认更新"
   },
   "settingsBasic": {
     "basicTitle": "基本设置",

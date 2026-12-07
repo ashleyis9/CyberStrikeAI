@@ -1,7 +1,8 @@
 /* global chrome, loadConfig, saveConfig, baseUrlFrom, ensureHostPermission,
    loginAndValidate, validateTokenSession, fetchCatalogCached, invalidateCatalogCache, streamTest,
    cancelByConversationId, extractConversationId, AGENT_MODES, toPrompt,
-   defaultInstruction, markdownToHtml, CSAI_LIMITS, isExtensionContextError */
+   defaultInstruction, markdownToHtml, CSAI_LIMITS, isExtensionContextError,
+   REASONING_MODES, REASONING_EFFORTS, fetchExecDevices, setExecDevice */
 
 let config = {};
 let entries = [];
@@ -882,13 +883,24 @@ async function openSendDialog(entryOverride) {
   fillAgentSelect($('dlg-agent'), config.lastAgentMode);
   fillSelect($('dlg-project'), [{ id: '', label: 'Loading…' }], '');
   fillSelect($('dlg-role'), [{ id: '', label: 'Loading…' }], '');
+  fillSelect($('dlg-channel'), [{ id: '', label: 'Loading…' }], '');
+  fillSelect($('dlg-thinking-mode'), REASONING_MODES, config.lastThinkingMode);
+  fillSelect($('dlg-thinking-effort'), REASONING_EFFORTS, config.lastThinkingEffort);
+  fillSelect($('dlg-exec-device'), [{ id: 'auto', label: 'Loading…' }], 'auto');
   dlg.showModal();
 
   try {
-    const { projects, roles } = await fetchCatalogCached(baseUrl, token);
+    const { projects, roles, channels } = await fetchCatalogCached(baseUrl, token);
     fillSelect($('dlg-project'), projects, config.lastProjectId);
     const lastRole = config.lastRole === '默认' ? '' : config.lastRole;
     fillSelect($('dlg-role'), roles, lastRole);
+    fillSelect($('dlg-channel'), channels, config.lastChannelId);
+    try {
+      const { active, items } = await fetchExecDevices(baseUrl, token);
+      fillSelect($('dlg-exec-device'), items, config.lastExecDevice || active);
+    } catch (_) {
+      fillSelect($('dlg-exec-device'), [{ id: 'auto', label: 'Auto' }], 'auto');
+    }
   } catch (err) {
     if (await handleAuthFailure(err, 'Token invalid or expired — please Validate again')) {
       dlg.close();
@@ -896,6 +908,8 @@ async function openSendDialog(entryOverride) {
     }
     fillSelect($('dlg-project'), [{ id: '', label: '(load failed)' }], '');
     fillSelect($('dlg-role'), [{ id: '', label: 'Default' }], '');
+    fillSelect($('dlg-channel'), [{ id: '', label: 'Default' }], '');
+    fillSelect($('dlg-exec-device'), [{ id: 'auto', label: 'Auto' }], 'auto');
   }
 
   dlg.dataset.entryId = e.id;
@@ -910,6 +924,10 @@ async function onSendConfirmed() {
   const projectId = $('dlg-project').value || '';
   const role = $('dlg-role').value || '';
   const agentMode = $('dlg-agent').value || 'single';
+  const aiChannelId = $('dlg-channel').value || '';
+  const thinkingMode = $('dlg-thinking-mode').value || '';
+  const thinkingEffort = $('dlg-thinking-effort').value || '';
+  const execDevice = $('dlg-exec-device').value || 'auto';
 
   try {
     await saveConfig({
@@ -917,6 +935,10 @@ async function onSendConfirmed() {
       lastProjectId: projectId,
       lastRole: role,
       lastAgentMode: agentMode,
+      lastChannelId: aiChannelId,
+      lastThinkingMode: thinkingMode,
+      lastThinkingEffort: thinkingEffort,
+      lastExecDevice: execDevice,
     });
   } catch (err) {
     if (onContextLoss(err)) return;
@@ -935,15 +957,23 @@ async function onSendConfirmed() {
 
   const baseUrl = baseUrlFrom(await loadConfig());
   const prompt = toPrompt(e, instruction);
+  if (execDevice && execDevice !== 'auto') {
+    try { await setExecDevice(baseUrl, token, execDevice); } catch (_) { /* best-effort; 全局选择失败不阻断发送 */ }
+  }
   appendToRun(run.id, 'progress', `[*] ${e.title}\n[server] ${baseUrl}\n[mode] ${modeLabel}\n`);
+  if (execDevice && execDevice !== 'auto') appendToRun(run.id, 'progress', `[exec-device] ${execDevice}\n`);
   if (projectId) appendToRun(run.id, 'progress', `[project] ${projectId}\n`);
+  if (aiChannelId) appendToRun(run.id, 'progress', `[channel] ${aiChannelId}\n`);
+  if (thinkingMode || thinkingEffort) {
+    appendToRun(run.id, 'progress', `[thinking] mode=${thinkingMode || 'default'} effort=${thinkingEffort || 'default'}\n`);
+  }
   appendToRun(run.id, 'progress', '\n');
 
   try {
     await streamTest(
       baseUrl,
       token,
-      { message: prompt, role, projectId, agentMode },
+      { message: prompt, role, projectId, agentMode, aiChannelId, thinkingMode, thinkingEffort },
       {
         setAbortController(ctrl) {
           activeAbort = ctrl;

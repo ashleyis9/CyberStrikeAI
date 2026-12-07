@@ -10,7 +10,9 @@ API_JAR="${BURP_API_JAR:-$TEST_DIR/burp-extender-api.jar}"
 if [[ ! -f "$API_JAR" ]]; then
   curl -fsSL https://repo.maven.apache.org/maven2/net/portswigger/burp/extender/burp-extender-api/2.3/burp-extender-api-2.3.jar -o "$API_JAR"
 fi
-node --test "$ROOT_DIR/plugins/browser-extension/cyberstrikeai-browser-extension/tests/auth.test.cjs"
+node --test "$ROOT_DIR/plugins/browser-extension/cyberstrikeai-browser-extension/tests/"*.test.cjs
 find "$BURP_DIR/src/main/java" "$BURP_DIR/src/test/java" -name '*.java' -print0 |
   xargs -0 javac --release 11 -encoding UTF-8 -cp "$API_JAR" -d "$TEST_DIR/classes"
 java -Djava.awt.headless=true -cp "$TEST_DIR/classes:$API_JAR" burp.AuthRegressionTest
+java -Djava.awt.headless=true -cp "$TEST_DIR/classes:$API_JAR" burp.ChannelReasoningRegressionTest
+java -Djava.awt.headless=true -cp "$TEST_DIR/classes:$API_JAR" burp.ExecDeviceRegressionTest

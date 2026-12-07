@@ -1,0 +1,24 @@
+# 执行设备路由配置样例 (放 VPS 的 enhanced/config/exec_router.yaml)
+#
+# 全部可选; 不存在此文件时用内置默认 (relay admin http://127.0.0.1:7900, 默认选 auto=不约束)。
+# 路由约束只作用于"已知执行节点命名空间"工具 (节点名::工具名), 对 VPS 内建工具与其它
+# 外部 MCP (如 CUA) 不干预; 选 auto/空 = 完全不约束, 行为与接入前一致。
+
+# relay 的 loopback admin 地址, 用来读在线执行节点列表。
+relay_admin_url: "http://127.0.0.1:7900"
+
+# 备注名/标签持久化文件 (用户在 UI 改的执行设备备注名/标签存这里)。
+# 默认 enhanced/config/exec_devices.json。
+store_file: "enhanced/config/exec_devices.json"
+
+# 启动时默认选中的执行设备:
+#   auto  = 不约束 (有节点时 agent 可用节点工具, 也可用 VPS 内建)  ← 推荐默认
+#   vps   = 只用 VPS 内建, 禁所有节点工具
+#   <节点名> = 优先该节点 (禁其它节点工具; 非独占模式仍允许 VPS 内建兜底)
+default_active: "auto"
+
+# VPS 侧 trust 审计日志(JSONL): 每次经对话指令下发的 trust 开关都记一行
+# (谁触发 actor / 哪会话 session / 何时 / 作用于哪个节点 / 成败)。
+# 默认 enhanced/config/exec_trust_audit.log。节点侧也各有一份审计(见 runner 配置),
+# 两端对照即可完整复盘"谁在何时把哪个节点放开、随后在该节点上执行了什么"。
+# trust_audit_file: "enhanced/config/exec_trust_audit.log"
