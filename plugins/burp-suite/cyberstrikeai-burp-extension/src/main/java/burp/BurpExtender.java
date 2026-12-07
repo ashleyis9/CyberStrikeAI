@@ -71,9 +71,18 @@ public class BurpExtender implements IBurpExtender, IContextMenuFactory {
         if (!options.projectId.isEmpty()) {
             tab.appendProgressToRun(runId, "\n[project] " + options.projectId);
         }
+        if (!options.aiChannelId.isEmpty()) {
+            tab.appendProgressToRun(runId, "\n[channel] " + options.aiChannelId);
+        }
+        if (!options.reasoningMode.isEmpty() || !options.reasoningEffort.isEmpty()) {
+            String mode = options.reasoningMode.isEmpty() ? "default" : options.reasoningMode;
+            String effort = options.reasoningEffort.isEmpty() ? "default" : options.reasoningEffort;
+            tab.appendProgressToRun(runId, "\n[thinking] mode=" + mode + " effort=" + effort);
+        }
         tab.appendProgressToRun(runId, "\n\n");
 
         client.streamTest(cfg, token, prompt, options.role, options.projectId, options.agentMode,
+                options.aiChannelId, options.reasoningMode, options.reasoningEffort,
                 new CyberStrikeAIClient.StreamListener() {
             @Override
             public void onEvent(String type, String message, String rawJson) {
