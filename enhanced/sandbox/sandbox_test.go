@@ -185,3 +185,16 @@ func TestEmptyCmd(t *testing.T) {
 		t.Fatal("空 Cmd 应报错")
 	}
 }
+
+func TestProcessBackendRefusesNetworkMode(t *testing.T) {
+	// 进程后端遇到网络层出口(network_mode)必须 fail-closed 拒绝, 防真实 IP 泄露。
+	pol := DefaultPolicy()
+	pol.PreferProcess = true
+	pol.AllowProcessFallback = true
+	pol.AllowNetwork = true
+	sb := New(pol)
+	_, err := sb.Run(context.Background(), Spec{Cmd: "echo", Args: []string{"hi"}, NetworkMode: "container:cs2k-vpn"})
+	if err == nil {
+		t.Fatal("进程后端遇到 network_mode 应拒绝执行")
+	}
+}

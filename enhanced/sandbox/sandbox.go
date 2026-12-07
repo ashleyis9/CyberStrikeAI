@@ -56,6 +56,11 @@ type Spec struct {
 	MaxOutputBytes int `json:"max_output_bytes"`
 	// Image Docker 后端使用的镜像; 空时用 Policy.DefaultImage。Process 后端忽略。
 	Image string `json:"image"`
+	// NetworkMode 指定 Docker 后端的网络模式 (docker --network 的值), 如 "container:cs2k-vpn"
+	// 让工具容器共享某 sidecar 的网络命名空间 (VPN/tun2socks 整机出口, 连原始包也走该出口)。
+	// 为空时按 Network/Policy 决定 bridge/none。**仅 Docker 后端支持**; 进程后端遇到非空会拒绝执行
+	// (防止本该走 VPN 的流量从真实 IP 泄露)。
+	NetworkMode string `json:"network_mode,omitempty"`
 }
 
 // Result 是一次沙箱执行的结果。

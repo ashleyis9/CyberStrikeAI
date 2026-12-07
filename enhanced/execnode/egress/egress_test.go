@@ -143,3 +143,40 @@ func TestTorNewnym(t *testing.T) {
 		t.Fatalf("NEWNYM 应成功: %v", err)
 	}
 }
+
+func TestNetworkLayerModes(t *testing.T) {
+	// vpn
+	m, err := New(Config{Mode: ModeVPN, VPN: NetnsConfig{SidecarContainer: "cs2k-vpn"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.NetworkMode() != "container:cs2k-vpn" {
+		t.Errorf("vpn NetworkMode=%q", m.NetworkMode())
+	}
+	if len(m.EnvFor()) != 0 {
+		t.Error("vpn 不应注入代理 env(netns 层接管)")
+	}
+	if m.Summary() != "vpn:cs2k-vpn" {
+		t.Errorf("vpn summary=%q", m.Summary())
+	}
+	// tun2socks
+	m2, err := New(Config{Mode: ModeTun2socks, Tun2socks: NetnsConfig{SidecarContainer: "cs2k-t2s"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m2.NetworkMode() != "container:cs2k-t2s" {
+		t.Errorf("tun2socks NetworkMode=%q", m2.NetworkMode())
+	}
+	// 应用层模式无 NetworkMode
+	m3, _ := New(Config{Mode: ModeFixed, Fixed: "http://1.2.3.4:8080"})
+	if m3.NetworkMode() != "" {
+		t.Errorf("fixed 不应有 NetworkMode: %q", m3.NetworkMode())
+	}
+	// 缺 sidecar 报错
+	if _, err := New(Config{Mode: ModeVPN}); err == nil {
+		t.Error("vpn 缺 sidecar_container 应报错")
+	}
+	if _, err := New(Config{Mode: ModeTun2socks}); err == nil {
+		t.Error("tun2socks 缺 sidecar_container 应报错")
+	}
+}

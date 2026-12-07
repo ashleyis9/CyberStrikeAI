@@ -65,3 +65,22 @@ provision:
   on_demand: false        # true=工具调用前按需装; false=仅启动时 preflight 检查/安装
   trusted_url_hosts: []   # url 源允许的下载主机白名单(精确主机名), 空=禁所有 url 源
   install_dir: "/usr/local/bin"  # url 源二进制落地目录(需在工具执行 PATH 内)
+  #
+  # ---- 网络层出口 (高级, 修"原始包扫描也隐藏 IP") ----
+  # 让工具容器共享一个 sidecar 容器的网络命名空间, 连 nmap -sS 原始包也从该出口走。
+  # 需 Docker 后端 (进程后端会 fail-closed 拒绝, 防真实 IP 泄露)。sidecar 由你自己先跑起来。
+  #
+  # mode: vpn 全保真整机出口 (首选):
+  # mode: "vpn"
+  # vpn:
+  #   sidecar_container: "cs2k-vpn"   # 先跑一个 WireGuard/gluetun 容器, 名字填这里
+  # 例(gluetun, 你在节点上先起):
+  #   docker run -d --name cs2k-vpn --cap-add=NET_ADMIN \
+  #     -e VPN_SERVICE_PROVIDER=... -e WIREGUARD_PRIVATE_KEY=... qmcgaw/gluetun
+  # 然后工具容器会以 --network container:cs2k-vpn 跑, 原始 SYN 也从 VPN IP 出去。
+  #
+  # mode: tun2socks 把已有 SOCKS/轮询代理变成全局 tun (所有流量含原始包走该代理):
+  # mode: "tun2socks"
+  # tun2socks:
+  #   sidecar_container: "cs2k-t2s"   # 先跑一个 tun2socks 容器(指向你的 SOCKS/轮询代理)
+  # 注意: 原始 SYN 经 TCP 代理会退化成 connect 扫描语义 + 性能下降; 要全保真原始扫描用 vpn。

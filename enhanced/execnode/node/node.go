@@ -165,6 +165,10 @@ func (n *Node) runWithEgress(ctx context.Context, spec sandbox.Spec) (sandbox.Re
 		if n.opts.Egress != nil {
 			env := append([]string(nil), spec.Env...)
 			s.Env = append(env, n.opts.Egress.EnvFor()...)
+			// 网络层出口(vpn/tun2socks): 让工具容器共享 sidecar 的 netns。
+			if nm := n.opts.Egress.NetworkMode(); nm != "" {
+				s.NetworkMode = nm
+			}
 		}
 		res, err := n.opts.Sandbox.Run(ctx, s)
 		if err != nil {

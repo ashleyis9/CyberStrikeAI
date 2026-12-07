@@ -23,6 +23,9 @@ const (
 	ModeFixed    Mode = "fixed"    // 固定代理
 	ModeRotating Mode = "rotating" // 轮询代理 (提取URL换IP 或 轮询网关)
 	ModeTor      Mode = "tor"      // 本地 Tor (SOCKS5 + NEWNYM 换电路)
+	// 以下两档是"网络层出口": 让工具沙箱跑进一个 netns, 连原始包(nmap -sS)也从该出口走。
+	ModeVPN       Mode = "vpn"       // VPN 整机出口(全保真, 原始包也隐藏 IP)
+	ModeTun2socks Mode = "tun2socks" // tun2socks 全局(把已有 SOCKS/轮询代理变成全局 tun)
 )
 
 // Config 出口配置。
@@ -37,6 +40,11 @@ type Config struct {
 
 	// Tor: 本地 Tor。
 	Tor TorConfig `yaml:"tor,omitempty" json:"tor,omitempty"`
+
+	// VPN: VPN 整机出口 (netns)。
+	VPN NetnsConfig `yaml:"vpn,omitempty" json:"vpn,omitempty"`
+	// Tun2socks: tun2socks 全局出口 (netns)。
+	Tun2socks NetnsConfig `yaml:"tun2socks,omitempty" json:"tun2socks,omitempty"`
 
 	// MaxRetries 被封时自动换 IP 重试次数 (默认 2; 仅 rotating/tor 生效)。
 	MaxRetries int `yaml:"max_retries,omitempty" json:"max_retries,omitempty"`
@@ -63,6 +71,16 @@ type TorConfig struct {
 	SOCKS           string `yaml:"socks,omitempty" json:"socks,omitempty"`                       // 默认 127.0.0.1:9050
 	ControlAddr     string `yaml:"control_addr,omitempty" json:"control_addr,omitempty"`         // 默认 127.0.0.1:9051
 	ControlPassword string `yaml:"control_password,omitempty" json:"control_password,omitempty"` // torrc HashedControlPassword 对应的明文; 空=无密码认证
+}
+
+// NetnsConfig 是"网络层出口"(vpn / tun2socks)的配置。
+// 做法: 用户在节点上先跑一个 sidecar 容器(WireGuard/gluetun 做 VPN, 或 tun2socks 容器),
+// 工具容器用 docker --network container:<sidecar> 共享它的 netns, 于是所有出站(含原始包)
+// 都从 sidecar 的 tun 出去。本模块只负责把 docker 网络模式算出来交给沙箱, 不自动拉起/管理
+// sidecar(VPN 凭据/生命周期由用户掌控, 也避免自动装器碰凭据)。
+type NetnsConfig struct {
+	// SidecarContainer 提供出口的 sidecar 容器名(docker --network container:<name> 的目标)。
+	SidecarContainer string `yaml:"sidecar_container,omitempty" json:"sidecar_container,omitempty"`
 }
 
 // Manager 管理当前出口状态 (当前代理 URL), 并发安全。
@@ -101,6 +119,16 @@ func New(cfg Config) (*Manager, error) {
 			socks = "127.0.0.1:9050"
 		}
 		m.current = "socks5://" + socks
+	case ModeVPN:
+		if strings.TrimSpace(cfg.VPN.SidecarContainer) == "" {
+			return nil, fmt.Errorf("vpn 模式需要配置 vpn.sidecar_container(提供 VPN 出口的 sidecar 容器名)")
+		}
+		m.current = "" // netns 层接管, 不注入代理 env
+	case ModeTun2socks:
+		if strings.TrimSpace(cfg.Tun2socks.SidecarContainer) == "" {
+			return nil, fmt.Errorf("tun2socks 模式需要配置 tun2socks.sidecar_container")
+		}
+		m.current = ""
 	default:
 		return nil, fmt.Errorf("不支持的出口模式: %q", cfg.Mode)
 	}
@@ -116,6 +144,22 @@ func (m *Manager) MaxRetries() int {
 		return m.cfg.MaxRetries
 	}
 	return 0
+}
+
+// NetworkMode 返回要传给沙箱的 docker 网络模式:
+//   - vpn / tun2socks: "container:<sidecar>" (工具容器共享 sidecar 的 netns)。
+//   - 其它模式: 空 (沙箱按默认 bridge/none 处理)。
+//
+// 注意: 网络层出口只在 Docker 后端有效(需要能 docker --network container:...);
+// 进程后端无法共享容器 netns, 节点应确保用 Docker 后端。
+func (m *Manager) NetworkMode() string {
+	switch m.cfg.Mode {
+	case ModeVPN:
+		return "container:" + m.cfg.VPN.SidecarContainer
+	case ModeTun2socks:
+		return "container:" + m.cfg.Tun2socks.SidecarContainer
+	}
+	return ""
 }
 
 // current 代理 URL 的读取。
@@ -153,6 +197,10 @@ func (m *Manager) Summary() string {
 		return "rotating:gateway"
 	case ModeTor:
 		return "tor"
+	case ModeVPN:
+		return "vpn:" + m.cfg.VPN.SidecarContainer
+	case ModeTun2socks:
+		return "tun2socks:" + m.cfg.Tun2socks.SidecarContainer
 	}
 	return string(m.cfg.Mode)
 }

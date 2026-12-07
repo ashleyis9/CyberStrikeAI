@@ -90,7 +90,10 @@ func (e *DockerExecutor) runWithPolicy(ctx context.Context, spec Spec, policy Po
 		"-v", dir + ":/work:rw",
 		"-w", "/work",
 	}
-	if policy.networkEnabled(spec) {
+	if strings.TrimSpace(spec.NetworkMode) != "" {
+		// 网络层出口: 共享 sidecar 的 netns (VPN/tun2socks 整机出口)。
+		dockerArgs = append(dockerArgs, "--network", spec.NetworkMode)
+	} else if policy.networkEnabled(spec) {
 		dockerArgs = append(dockerArgs, "--network", "bridge")
 	} else {
 		dockerArgs = append(dockerArgs, "--network", "none")

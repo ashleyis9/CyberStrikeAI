@@ -163,3 +163,34 @@ cs2k-runner node --config node.yaml
 **推荐生产路径**：执行节点直接用**预装常用工具集的 Docker 镜像**（nmap/nuclei/httpx/sqlmap/ffuf… 开箱即用），`provision` 清单只负责按需补长尾冷门工具。这样既省事又把供应链面收到最小。
 
 **注意**：`provision` 在主机上安装（apt/go/url），对 **process 执行后端**有效；若工具执行走 **Docker 后端**，工具必须在**镜像**里，主机安装不会进容器——此时请用预装镜像而非主机 provision。`url`/`apt` 落地到 `/usr/local/bin` 等通常需要相应权限。
+
+---
+
+## 网络层出口：让原始包扫描（nmap -sS）也隐藏 IP（高级）
+
+应用层代理（fixed/rotating/tor）只罩 connect 类流量，`nmap -sS` 等**原始 SYN 包穿不过**。要让原始包也走指定出口 IP，用**网络层出口**：工具容器共享一个 sidecar 容器的网络命名空间（netns），该 netns 的唯一出口是 sidecar 的 tun 设备。
+
+两档：
+
+| 出口档 | 覆盖范围 | 语义/代价 |
+|---|---|---|
+| `direct`/`fixed`/`rotating`/`tor`（应用层代理） | HTTP、TCP connect 扫描等应用层/connect 类 | 原始 SYN 不覆盖 |
+| **`vpn`（整机出口，首选）** | **全部出站，含原始 SYN/底层包** | **全保真**，扫描语义不变，IP = VPN 出口 |
+| `tun2socks`（全局代理） | 全部出站（经选定 SOCKS/轮询代理） | 原始 SYN 过 TCP 代理**退化成 connect 扫描语义** + 性能下降 |
+
+**实现**：工具容器以 `docker --network container:<sidecar>` 跑，共享 sidecar 的 netns。sidecar 由你在节点上先跑起来（凭据/生命周期你掌控，节点不自动管理 VPN 凭据）。
+
+**VPN（gluetun 示例）**：
+```bash
+docker run -d --name cs2k-vpn --cap-add=NET_ADMIN \
+  -e VPN_SERVICE_PROVIDER=<provider> -e WIREGUARD_PRIVATE_KEY=<key> \
+  qmcgaw/gluetun
+```
+然后节点 `egress: { mode: vpn, vpn: { sidecar_container: cs2k-vpn } }`。工具容器即从 VPN IP 出站，`nmap -sS` 原始包也走 VPN。
+
+**tun2socks**：先跑一个 tun2socks 容器（把你的 SOCKS/轮询代理变成一个 tun），节点 `egress: { mode: tun2socks, tun2socks: { sidecar_container: cs2k-t2s } }`。
+
+**安全/限制**：
+- 网络层出口**仅 Docker 后端有效**。若节点回退到进程后端，沙箱会 **fail-closed 拒绝执行**（而不是从真实 IP 泄露出去）。
+- sidecar 的网络就绪性由你保证；sidecar 挂了工具容器会无网络（不会偷偷走宿主 IP）。
+- 说明：本机未对真实 VPN/sidecar 做运行时联调（需真实 VPN 凭据与特权 Docker 环境），已对配置解析/网络模式透传/进程后端 fail-closed 做单测覆盖。

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -37,6 +38,11 @@ func (e *ProcessExecutor) Run(ctx context.Context, spec Spec) (Result, error) {
 }
 
 func (e *ProcessExecutor) runWithPolicy(ctx context.Context, spec Spec, policy Policy) (Result, error) {
+	if strings.TrimSpace(spec.NetworkMode) != "" {
+		// 网络层出口(vpn/tun2socks)需要共享容器 netns, 进程后端做不到。
+		// fail-closed: 拒绝执行, 否则流量会从真实 IP 出去 = IP 泄露。
+		return Result{}, fmt.Errorf("网络层出口(network_mode=%q)需要 Docker 后端, 进程后端无法共享容器 netns, 拒绝执行以防真实 IP 泄露", spec.NetworkMode)
+	}
 	if strings.TrimSpace(spec.Cmd) == "" {
 		return Result{Backend: BackendProcess}, errors.New("sandbox: Spec.Cmd 为空")
 	}
