@@ -3,6 +3,7 @@ package execroute
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -25,9 +26,13 @@ func (e *DeniedError) Error() string { return e.Msg }
 //	PUT  /enhanced/exec/select        设置当前选中执行设备 body: {"device":"vps|auto|<节点名>"}
 func (r *Router) RegisterRoutes(rg gin.IRouter) {
 	rg.GET("/enhanced/exec/devices", func(c *gin.Context) {
+		// conversation_id 给出时返回该会话的生效设备(按会话选), 否则全局默认。
+		conv := c.Query("conversation_id")
 		c.JSON(http.StatusOK, gin.H{
-			"active":  r.Active(),
-			"devices": r.Devices(c.Request.Context()),
+			"active":          r.ActiveForConversation(conv),
+			"global_active":   r.Active(),
+			"conversation_id": conv,
+			"devices":         r.Devices(c.Request.Context()),
 		})
 	})
 	rg.PUT("/enhanced/exec/devices/:id", func(c *gin.Context) {
@@ -44,17 +49,32 @@ func (r *Router) RegisterRoutes(rg gin.IRouter) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	})
 	rg.GET("/enhanced/exec/select", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"active": r.Active()})
+		conv := c.Query("conversation_id")
+		c.JSON(http.StatusOK, gin.H{
+			"active":          r.ActiveForConversation(conv),
+			"global_active":   r.Active(),
+			"conversation_id": conv,
+		})
 	})
 	rg.PUT("/enhanced/exec/select", func(c *gin.Context) {
+		// conversation_id 给出时按会话设置(该对话独立选设备, 不动全局); 否则设全局默认。
 		var body struct {
-			Device string `json:"device"`
+			Device         string `json:"device"`
+			ConversationID string `json:"conversation_id"`
 		}
 		if err := c.ShouldBindJSON(&body); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "请求体需为 {\"device\":\"...\"}"})
 			return
 		}
-		r.SetActive(body.Device)
-		c.JSON(http.StatusOK, gin.H{"active": r.Active()})
+		if strings.TrimSpace(body.ConversationID) != "" {
+			r.SetActiveForConversation(body.ConversationID, body.Device)
+		} else {
+			r.SetActive(body.Device)
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"active":          r.ActiveForConversation(body.ConversationID),
+			"global_active":   r.Active(),
+			"conversation_id": body.ConversationID,
+		})
 	})
 }

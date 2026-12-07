@@ -194,3 +194,40 @@ docker run -d --name cs2k-vpn --cap-add=NET_ADMIN \
 - 网络层出口**仅 Docker 后端有效**。若节点回退到进程后端，沙箱会 **fail-closed 拒绝执行**（而不是从真实 IP 泄露出去）。
 - sidecar 的网络就绪性由你保证；sidecar 挂了工具容器会无网络（不会偷偷走宿主 IP）。
 - 说明：本机未对真实 VPN/sidecar 做运行时联调（需真实 VPN 凭据与特权 Docker 环境），已对配置解析/网络模式透传/进程后端 fail-closed 做单测覆盖。
+
+## 出口自检 preflight：执行前实地验证出口真的生效、没泄露真实 IP
+
+因为云端环境没法联调真 VPN，给 runner 加了**出口自检**：节点启动时先经配置好的出口打一次 IP-echo，确认**出口 IP ≠ 节点真实 IP**。验证不过默认 **fail-closed 拒绝启动**，绝不让任何工具从真实 IP 出站。你在自己机器上一跑，启动日志就能看到出口到底有没有生效。
+
+配置（`egress.preflight`）：
+
+```yaml
+egress:
+  mode: vpn            # 或 fixed / rotating / tor / tun2socks
+  vpn: { sidecar_container: cs2k-vpn }
+  preflight:
+    echo_url: "https://api.ipify.org"   # 返回"调用方公网 IP"的端点，自建或公共由你选；空=不自检
+    require: true                        # true(默认)=不过就拒绝启动；false=只告警放行
+    # probe_cmd: "curl -fsS {{url}}"     # 仅 vpn/tun2socks 用：在沙箱里取出口 IP 的命令，默认 curl
+    # timeout_seconds: 15
+```
+
+判定逻辑：
+
+| 情况 | 结果 |
+|---|---|
+| 出口 IP ≠ 真实 IP | ✓ 通过，日志打印两个 IP |
+| 出口 IP == 真实 IP（出口没生效 = 会泄露） | ✗ **永远 fail-closed**（不看 require） |
+| 探测失败 / 取不到真实 IP 基线 | `require:true`→拒绝启动；`require:false`→告警放行 |
+| `echo_url` 未配 | 跳过（只告警"出口未经实地验证"），不阻断 |
+
+实现细节：
+- 应用层代理（fixed/rotating/tor）：runner **进程内**分别经代理和直连打 echo_url，对比两个 IP。
+- 网络层出口（vpn/tun2socks）：出口在 sidecar 的 netns 里，进程内看不到，于是**在沙箱里**（共享 sidecar netns）跑 `probe_cmd`（默认 `curl`）取出口 IP，和 runner 直连得到的真实 IP 对比。沙箱镜像里需要有 `curl`（或自定义 `probe_cmd`）。
+- 本模块不内置任何默认外部 echo 服务，`echo_url` 必须你自己填，避免未经你选择就对外发请求（opsec）。
+
+## 按会话各选执行设备
+
+Web 对话页的「执行设备」下拉现在支持**按会话隔离**：打开某个对话时选的执行设备只对该对话生效（下拉下方标「仅本对话」），不影响别的对话或全局默认（新对话、浏览器插件、Burp 插件仍用全局默认，标「全局默认」）。
+
+实现落点（仍是主干只读、增量外挂）：上游 `CallTool` 已经把 `conversationId` 注入到工具授权器的 `context`（`internal/mcp` 的 `MCPConversationIDFromContext`），所以 `enhanced/execroute` 的授权器能从 ctx 读到当前会话 ID，按"会话 → 执行设备"的覆盖表判定，命中就盖过全局默认。`PUT /api/enhanced/exec/select` 带 `conversation_id` 就按会话设、不带就设全局；`GET .../devices?conversation_id=` 返回该会话的生效设备。**没有改 internal 主干任何代码**。

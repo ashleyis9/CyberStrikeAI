@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+
+	"cyberstrike-ai/internal/mcp"
 )
 
 func fakeRelay(t *testing.T, body string) string {
@@ -114,6 +116,53 @@ func TestWrapAuthorizer(t *testing.T) {
 	}
 	if err := call("builtin_scan"); err != nil {
 		t.Errorf("非独占模式应放行内建: %v", err)
+	}
+}
+
+func TestPerConversationOverride(t *testing.T) {
+	url := fakeRelay(t, `{"nodes":[{"name":"node_a"},{"name":"node_b"}]}`)
+	r := NewRouter(url, mustStore(t))
+	r.Devices(context.Background()) // 填充 knownNodes
+
+	allow := r.WrapAuthorizer(nil)
+	// 两个会话各带不同 conversationId。
+	ctxA := mcp.WithMCPConversationID(context.Background(), "conv-A")
+	ctxB := mcp.WithMCPConversationID(context.Background(), "conv-B")
+
+	// 全局默认 auto; 只给会话 A 覆盖成 node_a, 会话 B 不设(回落全局 auto)。
+	r.SetActive("auto")
+	r.SetActiveForConversation("conv-A", "node_a")
+
+	if r.ActiveForConversation("conv-A") != "node_a" {
+		t.Fatalf("会话 A 应为 node_a, 实际 %s", r.ActiveForConversation("conv-A"))
+	}
+	if r.ActiveForConversation("conv-B") != "auto" {
+		t.Fatalf("会话 B 应回落全局 auto, 实际 %s", r.ActiveForConversation("conv-B"))
+	}
+
+	// 会话 A 选了 node_a: 自己放行, node_b 禁。
+	if err := allow(ctxA, "node_a::nmap", nil); err != nil {
+		t.Errorf("会话 A 应放行 node_a::nmap: %v", err)
+	}
+	if allow(ctxA, "node_b::nmap", nil) == nil {
+		t.Error("会话 A 选 node_a, 应禁 node_b::nmap")
+	}
+	// 会话 B 未覆盖(全局 auto): 两个节点工具都放行 —— 证明两会话互不影响。
+	if err := allow(ctxB, "node_b::nmap", nil); err != nil {
+		t.Errorf("会话 B(auto) 应放行 node_b::nmap: %v", err)
+	}
+	if err := allow(ctxB, "node_a::nmap", nil); err != nil {
+		t.Errorf("会话 B(auto) 应放行 node_a::nmap: %v", err)
+	}
+
+	// 改全局为 vps 不应动已有会话 A 的覆盖。
+	r.SetActive("vps")
+	if r.ActiveForConversation("conv-A") != "node_a" {
+		t.Error("改全局不应覆盖会话 A 的选择")
+	}
+	// 无 conversationId 的 ctx 用全局(此时 vps): 禁节点工具。
+	if allow(context.Background(), "node_a::nmap", nil) == nil {
+		t.Error("无会话 id 应走全局 vps, 禁 node_a::nmap")
 	}
 }
 

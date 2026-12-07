@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"cyberstrike-ai/internal/mcp"
 )
 
 // AuthorizeFunc 与上游 SetToolAuthorizer 的签名一致。
@@ -39,8 +41,9 @@ type Router struct {
 	store *Store
 
 	mu        sync.RWMutex
-	active    string // "" / "auto" / "vps" / 节点名
-	exclusive bool   // 预留: true 时选节点也禁 VPS 内建(需同时包 server 授权器, 切片2 未接)
+	active    string            // 全局默认: "" / "auto" / "vps" / 节点名
+	perConv   map[string]string // 按会话(conversationId)覆盖的执行设备; 命中则盖过全局
+	exclusive bool              // 预留: true 时选节点也禁 VPS 内建(需同时包 server 授权器, 切片2 未接)
 
 	// knownNodes 缓存最近一次注册表看到的节点名集合, 供授权器快速判定。
 	knownNodes atomic.Value // map[string]bool
@@ -49,9 +52,10 @@ type Router struct {
 // NewRouter 创建路由层。adminURL 为 relay loopback admin(如 http://127.0.0.1:7900); 空=无节点源。
 func NewRouter(adminURL string, store *Store) *Router {
 	r := &Router{
-		reg:    newRegistry(adminURL),
-		store:  store,
-		active: "auto",
+		reg:     newRegistry(adminURL),
+		store:   store,
+		active:  "auto",
+		perConv: map[string]string{},
 	}
 	r.knownNodes.Store(map[string]bool{})
 	return r
@@ -68,11 +72,48 @@ func (r *Router) SetActive(id string) {
 	r.mu.Unlock()
 }
 
-// Active 返回当前选中设备。
+// Active 返回全局当前选中设备。
 func (r *Router) Active() string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.active
+}
+
+// SetActiveForConversation 设置某会话(conversationId)的执行设备覆盖。
+// convID 为空 → 退化为设置全局默认; id 为空/"auto" 同样接受(该会话显式跟随 auto)。
+// 这让每个对话各自选执行设备(真隔离), 而不互相覆盖全局。
+func (r *Router) SetActiveForConversation(convID, id string) {
+	convID = strings.TrimSpace(convID)
+	if convID == "" {
+		r.SetActive(id)
+		return
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		id = "auto"
+	}
+	r.mu.Lock()
+	r.perConv[convID] = id
+	r.mu.Unlock()
+}
+
+// ActiveForConversation 返回某会话的生效执行设备: 有会话级覆盖用它, 否则回落全局默认。
+func (r *Router) ActiveForConversation(convID string) string {
+	convID = strings.TrimSpace(convID)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if convID != "" {
+		if v, ok := r.perConv[convID]; ok {
+			return v
+		}
+	}
+	return r.active
+}
+
+// effectiveActive 从 ctx 取 conversationId(上游 CallTool 已把它注入授权器 ctx),
+// 返回该会话的生效执行设备; 取不到会话 id 时用全局默认。
+func (r *Router) effectiveActive(ctx context.Context) string {
+	return r.ActiveForConversation(mcp.MCPConversationIDFromContext(ctx))
 }
 
 // Devices 返回"执行设备"列表: VPS(默认) + 各节点(在线取自 relay, 离线取自备注存储)。
@@ -136,7 +177,7 @@ func (r *Router) WrapAuthorizer(inner AuthorizeFunc) AuthorizeFunc {
 				return err
 			}
 		}
-		active := r.Active()
+		active := r.effectiveActive(ctx) // 按会话生效(有会话级覆盖用它, 否则全局)
 		if active == "" || active == "auto" {
 			return nil // 不约束
 		}

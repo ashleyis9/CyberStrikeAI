@@ -180,17 +180,18 @@ enhanced/execnode/
 - PKI：**默认自建红队 CA（`gen-ca`），relay/节点各一张证书**；不接公网 CA。
 - 节点执行后端：**默认 Docker（跨平台 `docker` CLI）**；Win/Mac 推荐 Docker Desktop，Linux 可回退进程后端（谨慎档要求无容器不执行）。
 
-## 6. 执行设备选择为什么目前是「全局」的（每会话隔离的取舍）
+## 6. 执行设备选择：按会话隔离（阶段九b → 阶段九c 已落地）
 
-设计意图里写的是「按会话或按任务选」执行设备，但本期落地的是**全局单一选择**（`GET/PUT /api/enhanced/exec/select` 设的是整个后端进程的当前执行设备，所有会话共享）。原因是**不碰主干**的约束下，每会话隔离做不干净：
+设计意图是「按会话或按任务选」执行设备。阶段九b 一度只做了**全局单一选择**，并记录"真按会话需改主干"。阶段九c **重新核实后发现不需要改主干**，已把它做成真正的按会话隔离：
 
-- 路由约束挂在上游唯一的 `SetToolAuthorizer` 卡口上，授权器签名是 `func(ctx, toolName, args) error`（见 `enhanced/execroute/router.go` 的 `AuthorizeFunc`）——**上下文里没有会话 ID / 任务 ID**，授权器无从知道「这次工具调用属于哪个会话」，也就无法按会话施加不同的设备约束。
-- 同理，三端（Web/浏览器插件/Burp）的「执行设备」下拉发送前走的是同一个 `PUT /select`，**后设的覆盖先设的**，最后一次请求的选择全局生效。三端代码里都已注明这一点（Burp 进度行标「全局生效」）。
+**关键事实（重新核实）**：路由约束挂在上游唯一的 `SetToolAuthorizer` 卡口，授权器签名是 `func(ctx, toolName, args) error`。虽然签名里没有会话参数，但上游在 `CallTool` 链路里**已经把 `conversationId` 注入到这个 ctx**——`internal/mcp` 的 `WithMCPConversationID`（见 `execution_service.go` 的 `runWorker`）在工具执行前写入，`MCPConversationIDFromContext(ctx)` 即可读出。所以授权器完全能知道「这次调用属于哪个会话」。
 
-**要做成真正每会话隔离，需要的核心改动**（故本期不做，留作独立项）：
+**落地（仍是主干只读、增量外挂，`internal/` 零改动）**：
 
-1. 在 agent 请求入口把 `conversationId` 透进工具调用的 `context.Context`（上游 `ChatRequest.conversationId` 已有，但没往下带到授权器）。
-2. `execroute` 的选择状态从「单值」改成「按会话 ID 的 map」，`WrapAuthorizer` 从 ctx 取会话 ID 查对应设备。
-3. 三端的 `PUT /select` 带上 `conversationId`，而不是设全局。
+1. `enhanced/execroute` 的选择状态从「单值」扩成「全局默认 + 按会话 ID 的覆盖表（`perConv map[string]string`）」；`WrapAuthorizer` 用 `MCPConversationIDFromContext(ctx)` 取会话 ID，命中覆盖表就按该会话的设备约束，否则回落全局默认。
+2. `PUT /api/enhanced/exec/select` 带 `conversation_id` 就按会话设、不带就设全局；`GET .../devices?conversation_id=` 与 `GET .../select?conversation_id=` 返回该会话的生效设备（响应里 `active`=生效值、`global_active`=全局默认）。
+3. Web 对话页的「执行设备」下拉把当前 `conversationId` 透传进去：打开某对话时选的设备只对该对话生效（下拉下方标「仅本对话」），不影响别的对话或全局默认。
 
-这三步都要改到 `internal/`（主干），和「主干只读」原则冲突，因此本期保持全局 + 在三端 UI 和本文档里如实说明。单机红队自用、同一时间一个人在跑的场景下，全局选择已够用；多人/多会话并发跑不同节点时才需要上面的核心改动。
+**仍是全局的部分**：新对话（还没有 conversationId）、浏览器插件、Burp 插件没有稳定的会话上下文，继续用**全局默认**（UI 标「全局默认」）。这是合理的：这些入口本就是一次性/无会话态的发起。
+
+**唯一没碰的**：`conversationId` 来自上游 ctx，是上游既有能力；execroute 读它用的是 `internal/mcp` 的导出函数，`enhanced/` 本就依赖 `internal/`（如 `internal/config`、`internal/toolguard`），不构成新的层次违背，也没改任何主干代码。

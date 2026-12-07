@@ -77,6 +77,17 @@ func cmdNode(argv []string) error {
 		}
 	}
 
+	// 出口自检: 执行前实地验证出口真的生效、没从真实 IP 泄露; require=true 时不过就拒绝启动。
+	if egressMgr != nil {
+		egLogs, egErr := n.EgressPreflight(context.Background())
+		for _, line := range egLogs {
+			log.Print(line)
+		}
+		if egErr != nil {
+			return fmt.Errorf("出口自检未通过, 为防真实 IP 泄露拒绝启动节点: %w", egErr)
+		}
+	}
+
 	var logOut io.Writer
 	if *verbose {
 		logOut = os.Stderr

@@ -48,6 +48,9 @@ type Config struct {
 
 	// MaxRetries 被封时自动换 IP 重试次数 (默认 2; 仅 rotating/tor 生效)。
 	MaxRetries int `yaml:"max_retries,omitempty" json:"max_retries,omitempty"`
+
+	// Preflight 出口自检 (执行前验证出口真的生效、没从真实 IP 泄露)。
+	Preflight PreflightConfig `yaml:"preflight,omitempty" json:"preflight,omitempty"`
 }
 
 // RotatingConfig 轮询代理配置。

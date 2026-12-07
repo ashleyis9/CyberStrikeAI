@@ -84,3 +84,12 @@ provision:
   # tun2socks:
   #   sidecar_container: "cs2k-t2s"   # 先跑一个 tun2socks 容器(指向你的 SOCKS/轮询代理)
   # 注意: 原始 SYN 经 TCP 代理会退化成 connect 扫描语义 + 性能下降; 要全保真原始扫描用 vpn。
+
+  # 出口自检 (强烈建议开): 节点启动时经配置的出口打一次 IP-echo, 确认出口 IP ≠ 节点真实 IP。
+  # 验证不过(出口 IP 等于真实 IP = 泄露, 或探测失败)默认拒绝启动, 绝不从真实 IP 出站。
+  # 云端联调不了真 VPN, 你在自己机器上一跑启动日志就会报出口是否真的生效。
+  # preflight:
+  #   echo_url: "https://api.ipify.org"   # 返回"调用方公网 IP"的端点(自建或公共, 由你选); 空=不自检
+  #   require: true                        # true(默认)=不过就 fail-closed 拒绝启动; false=只告警放行
+  #   # probe_cmd: "curl -fsS {{url}}"     # 仅 vpn/tun2socks: 在沙箱里取出口 IP 的命令({{url}} 占位), 默认 curl
+  #   # timeout_seconds: 15
