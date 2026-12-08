@@ -17,6 +17,7 @@ import (
 
 	"cyberstrike-ai/enhanced"
 	"cyberstrike-ai/enhanced/ai"
+	"cyberstrike-ai/enhanced/bridge"
 	"cyberstrike-ai/enhanced/execroute"
 	"cyberstrike-ai/enhanced/logsan"
 	"cyberstrike-ai/enhanced/policy"
@@ -1179,6 +1180,9 @@ func setupRoutes(
 		app.aiRouter.RegisterRoutes(protected, app.config)
 		// enhanced 阶段九: 执行设备列表/备注名/选择接口
 		app.execRouter.RegisterRoutes(protected)
+		// enhanced「Claude 订阅号(经桥)」一键导入: 平台侧外壳, 只触发对用户桥的调用并消费返回,
+		// 不实现任何登录/凭据逻辑(那些全在用户自己维护的 claude-bridge 里)。
+		bridge.New().RegisterRoutes(protected)
 		// enhanced 阶段四: 防卡死 / 沙箱 / 交付验收 的运行时接口
 		app.reflectorMgr.RegisterRoutes(protected)
 		app.sandboxEnv.RegisterRoutes(protected)

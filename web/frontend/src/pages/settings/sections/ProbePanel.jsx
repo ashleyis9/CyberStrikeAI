@@ -8,6 +8,7 @@ import { useT } from '../../../lib/i18n';
 import { modelChannelOptions, selectedModelChannelName } from '../../../lib/model-channel';
 import { ErrorBanner, KeyValueList, SectionCard, toastSuccess } from '../../../components/ui';
 import { Hint } from './common';
+import BridgeChannelModal from './BridgeChannelModal';
 
 const { Text } = Typography;
 
@@ -226,6 +227,7 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
     const [saving, setSaving] = useState(false);
     const [saveError, setSaveError] = useState(null);
     const [applyPending, setApplyPending] = useState(false);
+    const [addBridgeOpen, setAddBridgeOpen] = useState(false);
     const locked = !canWrite || saving || busy === 'image' || busy === 'list';
     const channelOptions = legacy
         ? [{ value: MAIN_CHANNEL, label: t('settingsProbe.mainChannel', null, '主模型通道') }]
@@ -419,6 +421,9 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
             className="settings-channel-panel"
             extra={canWrite ? (
                 <Space wrap>
+                    <Button disabled={saving || !!busy} onClick={() => setAddBridgeOpen(true)}>
+                        {t('bridgeChannel.add', null, '添加 Claude 订阅号')}
+                    </Button>
                     {dirty && (
                         <Button disabled={saving || !!busy} onClick={discardDraft}>
                             {t('toolGuard.reset', null, '撤销修改')}
@@ -626,6 +631,17 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
                     </div>
                 </Collapse.Panel>
             </Collapse>
+
+            <BridgeChannelModal
+                visible={addBridgeOpen}
+                existingIds={legacy ? [] : channelIds}
+                onCancel={() => setAddBridgeOpen(false)}
+                onCreated={async newId => {
+                    setAddBridgeOpen(false);
+                    await reloadConfig({ silent: true });
+                    selectChannel(newId);
+                }}
+            />
         </SectionCard>
     );
 }
