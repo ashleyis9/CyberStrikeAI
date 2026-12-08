@@ -18,14 +18,14 @@ const STATUS_TAG = {
     blocked: { color: 'orange', label: '已拦截' }
 };
 
-function ReasoningBlock({ block, defaultOpen }) {
+function ReasoningBlock({ block, defaultOpen, conversationId }) {
     const text = block.text || '';
     if (!text.trim()) return null;
     const title = block.label === 'reasoning_chain' ? '🔗 推理过程' : '🤔 思考过程';
     const header = (
         <span className="chat-block-head">
             <span className="chat-block-title">{title} · {text.length} 字符</span>
-            <BypassAsk stopBubble getContext={() => blockToContext(block)} />
+            <BypassAsk stopBubble conversationId={conversationId} getContext={() => blockToContext(block)} />
         </span>
     );
     return (
@@ -37,7 +37,7 @@ function ReasoningBlock({ block, defaultOpen }) {
     );
 }
 
-function ToolBlock({ block, index, total }) {
+function ToolBlock({ block, index, total, conversationId }) {
     const { t } = useI18n();
     const meta = STATUS_TAG[block.status] || STATUS_TAG.running;
     const argsText = prettyJson(block.args);
@@ -51,7 +51,7 @@ function ToolBlock({ block, index, total }) {
                 {t('chat.callTool', { name, index, total }, `调用工具: ${name} (${index}/${total})`)}
             </span>
             <Tag size="small" color={meta.color} shape="circle">{meta.label}</Tag>
-            <BypassAsk stopBubble getContext={() => blockToContext(block)} />
+            <BypassAsk stopBubble conversationId={conversationId} getContext={() => blockToContext(block)} />
         </span>
     );
     if (!hasBody) {
@@ -79,7 +79,7 @@ function ToolBlock({ block, index, total }) {
     );
 }
 
-function NoteBlock({ block }) {
+function NoteBlock({ block, conversationId }) {
     const [open, setOpen] = useState(false);
     const tone = block.tone || 'info';
     return (
@@ -92,7 +92,7 @@ function NoteBlock({ block }) {
                             {open ? '收起 JSON' : '查看 JSON'}
                         </button>
                     )}
-                    <BypassAsk getContext={() => blockToContext(block)} />
+                    <BypassAsk conversationId={conversationId} getContext={() => blockToContext(block)} />
                 </span>
             </div>
             {block.message && <div className="chat-note-body">{block.message}</div>}
@@ -146,7 +146,8 @@ export default function TurnBody({
     events,
     streaming = false,
     openReasoning = false,
-    isAssistant = false
+    isAssistant = false,
+    conversationId = ''
 }) {
     const { t } = useI18n();
     const list = Array.isArray(blocks) ? blocks : [];
@@ -157,11 +158,11 @@ export default function TurnBody({
         <div className="chat-turn-body">
             {list.map(block => {
                 if (block.kind === 'reasoning') {
-                    return <ReasoningBlock key={block.id} block={block} defaultOpen={openReasoning} />;
+                    return <ReasoningBlock key={block.id} block={block} defaultOpen={openReasoning} conversationId={conversationId} />;
                 }
                 if (block.kind === 'tool') {
                     toolIndex += 1;
-                    return <ToolBlock key={block.id} block={block} index={toolIndex} total={toolCount} />;
+                    return <ToolBlock key={block.id} block={block} index={toolIndex} total={toolCount} conversationId={conversationId} />;
                 }
                 if (block.kind === 'iteration') {
                     return (
@@ -171,7 +172,7 @@ export default function TurnBody({
                     );
                 }
                 if (block.kind === 'note') {
-                    return <NoteBlock key={block.id} block={block} />;
+                    return <NoteBlock key={block.id} block={block} conversationId={conversationId} />;
                 }
                 if (block.kind === 'usage') {
                     return <UsageSummaryBlock key={block.id} data={block.data} />;

@@ -1,14 +1,19 @@
 // Package bypass 实现「旁路提问」(side-channel ask):对话进行中,用户可以针对某个
-// 中间过程块(推理过程 / 规划 / 调用工具 等)就地追问、讨论,把该块内容作为上下文连同
-// 问题发给模型拿回答。
+// 中间过程块(推理过程 / 规划 / 调用工具 等),或整段当前对话上下文(主对话层总入口),
+// 就地追问、讨论,把相应内容作为上下文连同问题发给模型拿回答。
 //
-// 设计要点(与 enhanced/ 其它薄层一致,不碰主对话循环、不写主历史):
-//   - 完全无状态、不落库:旁路问答不写进任何会话/消息存储,不影响主对话上下文。
-//     多轮讨论的历史由前端自己持有、每次请求带上来。
+// 设计要点(与 enhanced/ 其它薄层一致,不碰主对话循环):
+//   - 旁路问答**持久化、可回看、可手动清空**,但**独立于主对话历史存储**——它写进本层
+//     自己的 JSON 存储(enhanced/bypass 的 Store),绝不并入主对话消息,不影响主对话上下文/
+//     主任务执行(主任务照跑)。
 //   - 复用平台既有渠道:channelId 走当前对话选中的 ai.channels 渠道
 //     (config.ResolveAIChannel),与主对话同一套中转站/模型配置。
-//   - 只暴露一个一次性问答接口 POST /enhanced/bypass/ask,注册在 protected 组下,
-//     沿用平台既有鉴权。
+//   - scope 标识一个旁路会话:主对话层总入口固定 "conversation";过程块入口由前端按块内容
+//     算一个稳定哈希当 scopeId(刷新后仍指向同一块)。按 (conversationId, scopeId) 持久化。
+//   - 暴露:POST /enhanced/bypass/ask(问,追加并落库,返回全部轮次)、
+//     GET /enhanced/bypass/history(拉某 scope 已存轮次)、POST /enhanced/bypass/clear(清空
+//     某 scope 或整个会话)、GET /enhanced/bypass/scopes(列某会话下的旁路会话,供回看)。
+//     均注册在 protected 组下,沿用平台既有鉴权。
 package bypass
 
 import (
@@ -24,12 +29,12 @@ import (
 )
 
 const (
-	// 旁路问答单次调用上限:过程块内容最多截到这么多字符,防止超大工具输出撑爆上下文。
-	maxBlockContentChars = 24000
+	// 旁路问答单次调用上限:上下文内容最多截到这么多字符(主对话层会带较完整近期历史,放宽些)。
+	maxBlockContentChars = 60000
 	// 问题本身的长度上限。
 	maxQuestionChars = 8000
-	// 旁路讨论历史最多带这么多轮(user+assistant 合计),再多的早期轮次前端应自行裁掉。
-	maxHistoryMessages = 20
+	// 发给模型的历史最多带这么多轮(user+assistant 合计)。
+	maxHistoryMessages = 24
 	// 单条历史消息内容截断上限。
 	maxHistoryItemChars = 8000
 	// 一次性问答的整体超时。
@@ -38,7 +43,7 @@ const (
 	maxAnswerTokens = 2048
 )
 
-// Message 是旁路讨论里的一轮(role=user|assistant)。
+// Message 是前端传上来的一轮(role=user|assistant),用于无会话(未落库)时的临时历史。
 type Message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
@@ -46,33 +51,32 @@ type Message struct {
 
 // AskRequest 是 POST /enhanced/bypass/ask 的请求体。
 type AskRequest struct {
-	// ChannelID 要走的 AI 渠道(与当前对话一致);留空则用默认渠道。
-	ChannelID string `json:"channelId"`
-	// BlockKind 过程块类型标识:reasoning | plan | tool | note 等(仅用于提示,可空)。
-	BlockKind string `json:"blockKind"`
-	// BlockLabel 过程块的人类可读标题,如「推理过程」「规划」「调用工具: execute」。
-	BlockLabel string `json:"blockLabel"`
-	// BlockContent 过程块的正文内容(推理文本 / 规划文本 / 工具参数+结果 等)。
-	BlockContent string `json:"blockContent"`
-	// Question 用户这一轮的提问。
-	Question string `json:"question"`
-	// History 本次旁路讨论之前的多轮对话(前端持有并带上;后端不存)。
-	History []Message `json:"history"`
+	ChannelID      string    `json:"channelId"`      // 要走的 AI 渠道(与当前对话一致);留空=默认渠道
+	ConversationID string    `json:"conversationId"` // 当前对话 ID;为空=不落库(临时,历史由前端带上)
+	ScopeID        string    `json:"scopeId"`        // 旁路会话标识:"conversation" 或 块内容哈希
+	BlockKind      string    `json:"blockKind"`      // 过程块类型:reasoning|plan|tool|note|conversation
+	BlockLabel     string    `json:"blockLabel"`     // 人类可读标题
+	BlockContent   string    `json:"blockContent"`   // 上下文内容(块正文 / 近期对话上下文)
+	Question       string    `json:"question"`       // 本轮提问
+	History        []Message `json:"history"`        // 仅无会话(不落库)时用的临时历史
 }
 
-// AskResponse 是回答结果。
+// AskResponse 是回答结果:答案 + 该 scope 的全部轮次(前端据此渲染)。
 type AskResponse struct {
 	Answer    string `json:"answer"`
 	ChannelID string `json:"channelId"`
+	ScopeID   string `json:"scopeId"`
+	Persisted bool   `json:"persisted"`
+	Turns     []Turn `json:"turns"`
 }
 
-// RegisterRoutes 把旁路问答接口注册到给定路由组(应为已鉴权的 protected 组)。
-// cfg 为平台实时配置指针,用于按 channelId 解析渠道(与 enhanced/ai 同样的持有方式)。
-func RegisterRoutes(rg gin.IRouter, cfg *config.Config) {
+// RegisterRoutes 把旁路问答相关接口注册到给定路由组(应为已鉴权的 protected 组)。
+// cfg 为平台实时配置指针(按 channelId 解析渠道);store 为旁路问答持久化存储。
+func RegisterRoutes(rg gin.IRouter, cfg *config.Config, store *Store) {
 	rg.POST("/enhanced/bypass/ask", func(ctx *gin.Context) {
 		var req AskRequest
 		if err := ctx.ShouldBindJSON(&req); err != nil {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "请求体需为 {channelId, blockKind, blockLabel, blockContent, question, history}"})
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "请求体需为 {channelId, conversationId, scopeId, blockKind, blockLabel, blockContent, question, history}"})
 			return
 		}
 		question := strings.TrimSpace(req.Question)
@@ -95,7 +99,24 @@ func RegisterRoutes(rg gin.IRouter, cfg *config.Config) {
 			return
 		}
 
-		messages := buildMessages(&req)
+		convID := strings.TrimSpace(req.ConversationID)
+		scopeID := strings.TrimSpace(req.ScopeID)
+		persist := store != nil && convID != "" && scopeID != ""
+
+		// 历史来源:能落库时以存储为准(多端/刷新后一致);否则用前端带上的临时历史。
+		var prior []Turn
+		if persist {
+			prior = store.Get(convID, scopeID)
+		} else {
+			for _, m := range req.History {
+				role := strings.TrimSpace(m.Role)
+				if (role == "user" || role == "assistant") && strings.TrimSpace(m.Content) != "" {
+					prior = append(prior, Turn{Role: role, Content: strings.TrimSpace(m.Content)})
+				}
+			}
+		}
+
+		messages := buildMessages(&req, prior)
 		payload := map[string]interface{}{
 			"model":                 strings.TrimSpace(oa.Model),
 			"messages":              messages,
@@ -132,12 +153,73 @@ func RegisterRoutes(rg gin.IRouter, cfg *config.Config) {
 			return
 		}
 
-		ctx.JSON(http.StatusOK, AskResponse{Answer: answer, ChannelID: resolvedID})
+		now := time.Now().UnixMilli()
+		turns := append(prior,
+			Turn{Role: "user", Content: question, At: now},
+			Turn{Role: "assistant", Content: answer, At: now},
+		)
+		if persist {
+			label := strings.TrimSpace(req.BlockLabel)
+			if label == "" {
+				label = strings.TrimSpace(req.BlockKind)
+			}
+			_ = store.Save(convID, scopeID, label, turns)
+			turns = store.Get(convID, scopeID) // 读回裁剪后的权威副本
+		}
+
+		ctx.JSON(http.StatusOK, AskResponse{
+			Answer:    answer,
+			ChannelID: resolvedID,
+			ScopeID:   scopeID,
+			Persisted: persist,
+			Turns:     turns,
+		})
+	})
+
+	// 拉某 scope 已存的旁路讨论(前端打开弹层时预载)。
+	rg.GET("/enhanced/bypass/history", func(ctx *gin.Context) {
+		if store == nil {
+			ctx.JSON(http.StatusOK, gin.H{"turns": []Turn{}})
+			return
+		}
+		turns := store.Get(ctx.Query("conversationId"), ctx.Query("scopeId"))
+		if turns == nil {
+			turns = []Turn{}
+		}
+		ctx.JSON(http.StatusOK, gin.H{"turns": turns})
+	})
+
+	// 手动清空:scopeId 给了清该 scope;scopeId 为空清整个会话的全部旁路讨论。
+	rg.POST("/enhanced/bypass/clear", func(ctx *gin.Context) {
+		var req struct {
+			ConversationID string `json:"conversationId"`
+			ScopeID        string `json:"scopeId"`
+		}
+		_ = ctx.ShouldBindJSON(&req)
+		if store == nil {
+			ctx.JSON(http.StatusOK, gin.H{"cleared": 0})
+			return
+		}
+		n, err := store.Clear(req.ConversationID, req.ScopeID)
+		if err != nil {
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "清空旁路问答失败: " + err.Error()})
+			return
+		}
+		ctx.JSON(http.StatusOK, gin.H{"cleared": n})
+	})
+
+	// 列某会话下的旁路会话概览(供回看/管理)。
+	rg.GET("/enhanced/bypass/scopes", func(ctx *gin.Context) {
+		if store == nil {
+			ctx.JSON(http.StatusOK, gin.H{"scopes": []any{}})
+			return
+		}
+		ctx.JSON(http.StatusOK, gin.H{"scopes": store.ListScopes(ctx.Query("conversationId"))})
 	})
 }
 
-// buildMessages 组装发给模型的消息:系统提示(含待讨论过程块)+ 历史旁路讨论 + 本轮提问。
-func buildMessages(req *AskRequest) []map[string]interface{} {
+// buildMessages 组装发给模型的消息:系统提示(含待讨论内容)+ 历史旁路讨论 + 本轮提问。
+func buildMessages(req *AskRequest, prior []Turn) []map[string]interface{} {
 	label := strings.TrimSpace(req.BlockLabel)
 	if label == "" {
 		label = strings.TrimSpace(req.BlockKind)
@@ -148,16 +230,16 @@ func buildMessages(req *AskRequest) []map[string]interface{} {
 	content := clip(req.BlockContent, maxBlockContentChars)
 
 	var sb strings.Builder
-	sb.WriteString("你是红队渗透测试平台的「旁路提问」助手。用户正在查看一次自主运行中的某个中间过程块,")
-	sb.WriteString("现在就这个块的内容向你追问,目的是搞清楚原因、展开讨论。请遵守:\n")
-	sb.WriteString("1. 只针对下面给出的「过程块内容」作答;块里没有的信息不要臆造,需要推断时明确说明是推断。\n")
+	sb.WriteString("你是红队渗透测试平台的「旁路提问」助手。用户正在查看一次自主运行中的内容(某个中间过程块,")
+	sb.WriteString("或当前对话的近期上下文),现在就这些内容向你追问,目的是搞清楚原因、展开讨论。请遵守:\n")
+	sb.WriteString("1. 依据下面给出的「上下文」作答;上下文里没有的信息不要臆造,需要推断时明确说明是推断。\n")
 	sb.WriteString("2. 这是一个附属的旁路讨论,不影响、也不要试图改动主对话的执行流程。\n")
 	sb.WriteString("3. 回答简洁、直接,默认用中文(用户用其它语言提问时用对应语言)。\n\n")
-	sb.WriteString("===待讨论的过程块(类型: ")
+	sb.WriteString("===待讨论的上下文(")
 	sb.WriteString(label)
 	sb.WriteString(")===\n")
 	if strings.TrimSpace(content) == "" {
-		sb.WriteString("(该块无文本内容)")
+		sb.WriteString("(无文本内容)")
 	} else {
 		sb.WriteString(content)
 	}
@@ -166,7 +248,7 @@ func buildMessages(req *AskRequest) []map[string]interface{} {
 		{"role": "system", "content": sb.String()},
 	}
 
-	history := req.History
+	history := prior
 	if len(history) > maxHistoryMessages {
 		history = history[len(history)-maxHistoryMessages:]
 	}

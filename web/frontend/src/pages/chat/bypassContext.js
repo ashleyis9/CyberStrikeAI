@@ -61,3 +61,58 @@ export function turnToContextText(blocks, text) {
     if (body) chunks.push(`【助手正文/总结】\n${body}`);
     return chunks.join('\n\n----\n\n');
 }
+
+// 主对话层上下文的字符预算:优先保留最近若干轮,裁到安全长度(后端另有硬截断兜底)。
+const MAIN_CONTEXT_CHAR_BUDGET = 48000;
+
+/**
+ * 把主对话较完整的近期历史整理成上下文文本:按时间顺序取"用户问/助手过程+答",
+ * 从最近往回累加直到字符预算用满,保证最近若干轮 + 当前 live 轮一定在内。
+ * buildBlocks(message) 由调用方提供(= stream.buildHistoryBlocks),避免本模块依赖它。
+ */
+export function conversationToContextText({ messages, live, buildBlocks }) {
+    const sections = [];
+    const list = Array.isArray(messages) ? messages : [];
+    list.forEach(m => {
+        if (!m || m.role === 'system') return;
+        if (m.role === 'user') {
+            const c = String(m.content || '').trim();
+            if (c) sections.push(`【用户】\n${c}`);
+            return;
+        }
+        // assistant: 过程块 + 正文
+        let blocks = [];
+        try { blocks = typeof buildBlocks === 'function' ? buildBlocks(m) : []; } catch { blocks = []; }
+        const body = turnToContextText(blocks, m.content);
+        if (body.trim()) sections.push(`【助手】\n${body}`);
+    });
+    if (live && ((live.blocks && live.blocks.length) || (live.text && live.text.trim()))) {
+        const body = turnToContextText(live.blocks, live.text);
+        if (body.trim()) sections.push(`【助手·进行中】\n${body}`);
+    }
+    // 从最近往回累加到预算用满,再恢复时间顺序。
+    const kept = [];
+    let used = 0;
+    for (let i = sections.length - 1; i >= 0; i -= 1) {
+        const s = sections[i];
+        if (used + s.length > MAIN_CONTEXT_CHAR_BUDGET && kept.length > 0) break;
+        kept.push(s);
+        used += s.length;
+    }
+    kept.reverse();
+    return kept.join('\n\n====\n\n');
+}
+
+/** 稳定的 scopeId:主对话层固定 "conversation";过程块按 (kind + 内容) 算哈希,刷新后仍指向同一块。*/
+export function scopeIdFor(ctx) {
+    if (!ctx) return '';
+    if (ctx.blockKind === 'conversation') return 'conversation';
+    const basis = `${ctx.blockKind || ''}\n${ctx.blockContent || ''}`;
+    // djb2
+    let h = 5381;
+    for (let i = 0; i < basis.length; i += 1) {
+        h = ((h << 5) + h + basis.charCodeAt(i)) >>> 0;
+    }
+    const kind = (ctx.blockKind || 'block').replace(/[^a-z0-9]+/gi, '').slice(0, 12) || 'block';
+    return `${kind}-${h.toString(36)}`;
+}

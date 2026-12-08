@@ -88,6 +88,7 @@ type App struct {
 	auditSvc           *audit.Service
 	enhancedCtl        *policy.Controller // enhanced 两开关控制面(档位 + scope)
 	aiRouter           *ai.Router         // enhanced 阶段三: AI 渠道"择优分配"薄层
+	bypassStore        *bypass.Store      // enhanced 旁路提问: 旁路问答持久化存储(独立于主对话历史)
 	execRouter         *execroute.Router  // enhanced 阶段九: 执行设备路由(VPS/本地节点)
 	reflectorMgr       *reflector.Manager // enhanced 阶段四: 防卡死反思/熔断
 	sandboxEnv         *sandbox.Sandbox   // enhanced 阶段四: 强隔离执行环境
@@ -220,6 +221,14 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	execRouter, err := execroute.NewFromConfig(enhancedBaseDir, execRouterCfg)
 	if err != nil {
 		return nil, fmt.Errorf("初始化 enhanced 执行设备路由: %w", err)
+	}
+
+	// enhanced 旁路提问: 旁路问答持久化存储(独立 JSON 文件, 不碰主对话库)。读取失败不致命,
+	// 回落纯内存(不落盘), 保证旁路提问仍可用。
+	bypassStore, err := bypass.NewStore(filepath.Join(enhancedBaseDir, "enhanced", "config", "bypass_sessions.json"))
+	if err != nil {
+		log.Logger.Warn("初始化 enhanced 旁路问答存储失败, 回落纯内存(不持久化)", zap.Error(err))
+		bypassStore, _ = bypass.NewStore("")
 	}
 
 	// 阶段四: 防卡死 Reflector + 强隔离 sandbox + 交付验收 verifier + 日志净化 logsan。
@@ -647,6 +656,7 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 		auditSvc:           auditSvc,
 		enhancedCtl:        enhancedCtl,
 		aiRouter:           aiRouter,
+		bypassStore:        bypassStore,
 		execRouter:         execRouter,
 		reflectorMgr:       reflectorMgr,
 		sandboxEnv:         sandboxEnv,
@@ -1178,8 +1188,8 @@ func setupRoutes(
 		app.enhancedCtl.RegisterRoutes(protected)
 		// enhanced 阶段三: AI 择优路由热切接口 (查看/热切渠道画像 + 手动试跑)
 		app.aiRouter.RegisterRoutes(protected, app.config)
-		// enhanced 旁路提问: 针对某个中间过程块的一次性/附属问答 (不写主历史, 复用当前渠道)
-		bypass.RegisterRoutes(protected, app.config)
+		// enhanced 旁路提问: 针对过程块/当前上下文的附属问答 (独立持久化、可清空, 不写主历史, 复用当前渠道)
+		bypass.RegisterRoutes(protected, app.config, app.bypassStore)
 		// enhanced 阶段九: 执行设备列表/备注名/选择接口
 		app.execRouter.RegisterRoutes(protected)
 		// enhanced 阶段四: 防卡死 / 沙箱 / 交付验收 的运行时接口
