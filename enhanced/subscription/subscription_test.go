@@ -202,3 +202,68 @@ func TestLoginTimeout(t *testing.T) {
 		t.Fatalf("code = %d, want 504: %s", res.Code, res.Body.String())
 	}
 }
+
+func TestFlowIDReachesProviderViaContext(t *testing.T) {
+	reset()
+	var seen string
+	Register(func(ctx context.Context, account string) (LoginResult, error) {
+		seen = FlowID(ctx)
+		return LoginResult{BaseURL: "http://x/v1", Key: "k", Model: "m"}, nil
+	})
+	do(t, newRouter(), http.MethodPost, "/enhanced/subscription/login", `{"account":"a","flow_id":"flow-xyz"}`)
+	if seen != "flow-xyz" {
+		t.Fatalf("FlowID(ctx) = %q, want flow-xyz", seen)
+	}
+}
+
+func TestProgressReportAndGet(t *testing.T) {
+	reset()
+	progressStore = map[string]Stage{}
+	r := newRouter()
+
+	// 未上报 → found:false
+	res := do(t, r, http.MethodGet, "/enhanced/subscription/login/progress?flow_id=f1", "")
+	if res.Code != 200 || !strings.Contains(res.Body.String(), `"found":false`) {
+		t.Fatalf("empty progress = %d %s", res.Code, res.Body.String())
+	}
+	// 上报一个阶段(未知取值也原样存)
+	res = do(t, r, http.MethodPost, "/enhanced/subscription/login/progress", `{"flow_id":"f1","stage":"reading_email","detail":"正在读邮件"}`)
+	if res.Code != 200 {
+		t.Fatalf("report = %d %s", res.Code, res.Body.String())
+	}
+	res = do(t, r, http.MethodGet, "/enhanced/subscription/login/progress?flow_id=f1", "")
+	if !strings.Contains(res.Body.String(), `"found":true`) ||
+		!strings.Contains(res.Body.String(), "reading_email") ||
+		!strings.Contains(res.Body.String(), "正在读邮件") {
+		t.Fatalf("progress body = %s", res.Body.String())
+	}
+	// 覆盖为最新阶段
+	do(t, r, http.MethodPost, "/enhanced/subscription/login/progress", `{"flow_id":"f1","stage":"authorizing"}`)
+	res = do(t, r, http.MethodGet, "/enhanced/subscription/login/progress?flow_id=f1", "")
+	if !strings.Contains(res.Body.String(), "authorizing") || strings.Contains(res.Body.String(), "reading_email") {
+		t.Fatalf("latest stage not reflected: %s", res.Body.String())
+	}
+}
+
+func TestProgressMissingFlowID(t *testing.T) {
+	reset()
+	r := newRouter()
+	if res := do(t, r, http.MethodPost, "/enhanced/subscription/login/progress", `{"stage":"x"}`); res.Code != http.StatusBadRequest {
+		t.Fatalf("report without flow_id = %d, want 400", res.Code)
+	}
+	if res := do(t, r, http.MethodGet, "/enhanced/subscription/login/progress", ""); res.Code != http.StatusBadRequest {
+		t.Fatalf("get without flow_id = %d, want 400", res.Code)
+	}
+}
+
+func TestReportProgressHelperIgnoresEmptyFlow(t *testing.T) {
+	progressStore = map[string]Stage{}
+	ReportProgress("", "x", "y")
+	if len(progressStore) != 0 {
+		t.Fatalf("empty flow_id should not store, got %d", len(progressStore))
+	}
+	ReportProgress("f", "reading_email", "")
+	if s, ok := Progress("f"); !ok || s.Stage != "reading_email" {
+		t.Fatalf("Progress(f) = %+v ok=%v", s, ok)
+	}
+}

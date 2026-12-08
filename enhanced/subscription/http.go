@@ -47,13 +47,17 @@ func New() *Service {
 
 // RegisterRoutes 挂载订阅登录接口(建议挂在需鉴权的 protected 组):
 //
-//	GET  /enhanced/subscription/status  前端据此判断是否展示「一键登录导入」按钮
-//	POST /enhanced/subscription/login   按钮点击 → 调已注册的登录入口 → 回填/进行中
-//	POST /enhanced/subscription/poll    异步方案(b)轮询登录是否完成
+//	GET  /enhanced/subscription/status           前端据此判断是否展示「一键登录导入」按钮
+//	POST /enhanced/subscription/login            按钮点击 → 调已注册的登录入口 → 回填/进行中
+//	POST /enhanced/subscription/poll             异步方案(b)轮询登录是否完成
+//	POST /enhanced/subscription/login/progress   登录模块/适配器上报本次登录(flow_id)的最新阶段
+//	GET  /enhanced/subscription/login/progress   前端按 flow_id 轮询当前阶段用于展示
 func (s *Service) RegisterRoutes(rg gin.IRouter) {
 	rg.GET("/enhanced/subscription/status", s.handleStatus)
 	rg.POST("/enhanced/subscription/login", s.handleLogin)
 	rg.POST("/enhanced/subscription/poll", s.handlePoll)
+	rg.POST("/enhanced/subscription/login/progress", s.handleReportProgress)
+	rg.GET("/enhanced/subscription/login/progress", s.handleGetProgress)
 }
 
 func (s *Service) timeout() time.Duration {
@@ -70,6 +74,7 @@ func (s *Service) handleStatus(ctx *gin.Context) {
 func (s *Service) handleLogin(ctx *gin.Context) {
 	var req struct {
 		Account string `json:"account"`
+		FlowID  string `json:"flow_id"`
 	}
 	_ = ctx.ShouldBindJSON(&req)
 
@@ -85,8 +90,43 @@ func (s *Service) handleLogin(ctx *gin.Context) {
 
 	cctx, cancel := context.WithTimeout(ctx.Request.Context(), s.timeout())
 	defer cancel()
+	// 把前端生成的 flow_id 放进 ctx,登录入口用 FlowID(ctx) 取出,阶段上报据此关联。
+	cctx = WithFlowID(cctx, req.FlowID)
 	result, err := callProvider(cctx, p, strings.TrimSpace(req.Account))
 	s.respond(ctx, result, err)
+}
+
+// handleReportProgress 接收登录模块/适配器推来的阶段。阶段取值不校验,未知阶段原样存。
+func (s *Service) handleReportProgress(ctx *gin.Context) {
+	var req struct {
+		FlowID string `json:"flow_id"`
+		Stage  string `json:"stage"`
+		Detail string `json:"detail"`
+	}
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": `请求体需为 {"flow_id":"...","stage":"...","detail":"..."}`})
+		return
+	}
+	if strings.TrimSpace(req.FlowID) == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "缺少 flow_id"})
+		return
+	}
+	ReportProgress(req.FlowID, req.Stage, req.Detail)
+	ctx.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// handleGetProgress 供前端按 flow_id 轮询当前阶段;没有上报过返回 found:false(前端回落转圈)。
+func (s *Service) handleGetProgress(ctx *gin.Context) {
+	flowID := strings.TrimSpace(ctx.Query("flow_id"))
+	if flowID == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "缺少 flow_id"})
+		return
+	}
+	if stage, ok := Progress(flowID); ok {
+		ctx.JSON(http.StatusOK, gin.H{"found": true, "stage": stage.Stage, "detail": stage.Detail, "at": stage.At})
+		return
+	}
+	ctx.JSON(http.StatusOK, gin.H{"found": false})
 }
 
 func (s *Service) handlePoll(ctx *gin.Context) {

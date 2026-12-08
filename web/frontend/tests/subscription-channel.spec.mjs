@@ -26,6 +26,7 @@ test.describe('Claude subscription channel (embedded login module)', () => {
         const config = modelConfig();
         mockApi.respond('GET', '/api/config', () => ({ json: config }));
         mockApi.respond('GET', '/api/enhanced/subscription/status', { json: { registered: true } });
+        mockApi.respond('GET', '/api/enhanced/subscription/login/progress', { json: { found: false } });
         mockApi.respond('POST', '/api/enhanced/subscription/login', ({ body }) => {
             expect(body.account).toBe('主力');
             return { json: { draft: {
@@ -61,6 +62,7 @@ test.describe('Claude subscription channel (embedded login module)', () => {
         const config = modelConfig();
         mockApi.respond('GET', '/api/config', () => ({ json: config }));
         mockApi.respond('GET', '/api/enhanced/subscription/status', { json: { registered: true } });
+        mockApi.respond('GET', '/api/enhanced/subscription/login/progress', { json: { found: false } });
         mockApi.respond('POST', '/api/enhanced/subscription/login', { json: { pending: true, handle: 'h-1' } });
         let polls = 0;
         mockApi.respond('POST', '/api/enhanced/subscription/poll', ({ body }) => {
@@ -107,10 +109,39 @@ test.describe('Claude subscription channel (embedded login module)', () => {
         const config = modelConfig();
         mockApi.respond('GET', '/api/config', () => ({ json: config }));
         mockApi.respond('GET', '/api/enhanced/subscription/status', { json: { registered: true } });
+        mockApi.respond('GET', '/api/enhanced/subscription/login/progress', { json: { found: false } });
         mockApi.respond('POST', '/api/enhanced/subscription/login', { status: 502, json: { error: '邮件授权被拒绝' } });
 
         const dialog = await openDialog(page);
         await dialog.getByRole('button', { name: '一键登录导入' }).click();
         await expect(dialog.getByText(/邮件授权被拒绝/)).toBeVisible();
+    });
+
+    test('shows live login stages reported under the flow id', async ({ page, mockApi }) => {
+        const config = modelConfig();
+        mockApi.respond('GET', '/api/config', () => ({ json: config }));
+        mockApi.respond('GET', '/api/enhanced/subscription/status', { json: { registered: true } });
+        // 登录阻塞直到我们先放出几个阶段;前端带 flow_id 发起登录,进度轮询用同一个 id。
+        let loginFlowId = '';
+        let release;
+        const gate = new Promise(resolve => { release = resolve; });
+        mockApi.respond('POST', '/api/enhanced/subscription/login', async ({ body }) => {
+            loginFlowId = body.flow_id;
+            await gate;
+            return { json: { draft: { provider: 'openai_compatible', base_url: 'http://x/v1', api_key: 'k', model: 'claude-opus-4-1' } } };
+        });
+        let stage = { found: true, stage: 'reading_email' };
+        mockApi.respond('GET', '/api/enhanced/subscription/login/progress', (entry, url) => {
+            expect(url.searchParams.get('flow_id')).toBe(loginFlowId);
+            return { json: stage };
+        });
+
+        const dialog = await openDialog(page);
+        await dialog.getByRole('button', { name: '一键登录导入' }).click();
+        await expect(dialog.getByText('正在读取邮件…', { exact: true })).toBeVisible();
+        stage = { found: true, stage: 'authorizing', detail: '浏览器授权中' };
+        await expect(dialog.getByText('浏览器授权中', { exact: true })).toBeVisible();
+        release();
+        await expect(dialog.getByText('已导入连接信息', { exact: true })).toBeVisible();
     });
 });

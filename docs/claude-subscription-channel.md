@@ -135,4 +135,34 @@ func init() {
 因此连接测试、`/config/list-models` 拉模型、选择/切换模型、故障切换、择优路由等能力对这条渠道全部自动可用,
 **与其它渠道完全一致,无需另造**。
 
+## G. 登录阶段展示(弹窗里实时显示"读邮件 / 授权中 / 完成")
+
+平台只负责**接收并暂存阶段 + 前端轮询展示**;登录/读邮件/浏览器自动化那段逻辑仍全在你的
+login-module 里,平台不碰、不校验阶段取值(**未知阶段原样透传显示**)。
+
+### flow_id 怎么对齐
+1. 前端发起登录时**自己生成一个 `flow_id`**,随 `POST /enhanced/subscription/login` 一起发:
+   `{ "account": "...", "flow_id": "<uuid>" }`,并同时开始按这个 `flow_id` 轮询阶段。
+2. 平台把 `flow_id` 放进 ctx,你的登录入口用 `subscription.FlowID(ctx)` 取出。
+3. 你把 `flow_id` 透传给 login-module(例如放进你调 `127.0.0.1:18900/login` 的请求体);
+   login-module 在推进时就带着同一个 `flow_id` 上报阶段。推送与轮询靠它对齐。
+
+### 上报阶段(两种方式任选)
+- **HTTP(login-module 直接推)**:`POST /enhanced/subscription/login/progress`
+  ```json
+  { "flow_id": "<uuid>", "stage": "reading_email", "detail": "正在读取第 2 封邮件" }
+  ```
+- **Go 适配器内直接推**:`subscription.ReportProgress(flowID, stage, detail)`
+  (例如你的适配器起个 goroutine 轮询 login-module 的 `/flow/status`,把结果转推给平台)。
+
+`stage` 建议取值(**不强制、不校验**):`reading_email` / `waiting_email` / `authorizing` / `done`;
+前端对这几个给了中文标签,其它值原样显示。`detail` 是可选自定义文案,给了就优先显示 `detail`。
+
+### 前端轮询
+`GET /enhanced/subscription/login/progress?flow_id=<uuid>` →
+`{ "found": true, "stage": "authorizing", "detail": "...", "at": "..." }`,
+没有上报过返回 `{ "found": false }`(前端回落为转圈 +「登录进行中…」)。前端每 2s 轮询一次,登录结束即停。
+
+> 阶段展示是纯增强:你的 login-module 不上报也完全不影响登录成功,只是弹窗显示转圈而非具体阶段。
+
 > 权威契约以本文件为准;对接规范参考 `/mnt/project-files/deploy/claude-订阅登录模块对接规范.md`。

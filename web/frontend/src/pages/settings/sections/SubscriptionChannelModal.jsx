@@ -39,7 +39,9 @@ export default function SubscriptionChannelModal({ visible, existingIds = [], on
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState(null);
     const [imported, setImported] = useState(false);
+    const [stage, setStage] = useState('');
     const cancelledRef = useRef(false);
+    const pollingProgressRef = useRef(false);
 
     useEffect(() => {
         if (!visible) return undefined;
@@ -48,6 +50,7 @@ export default function SubscriptionChannelModal({ visible, existingIds = [], on
         setModels([]);
         setImported(false);
         setError(null);
+        setStage('');
         setRegistered(null);
         api.get('/enhanced/subscription/status')
             .then(r => { if (!cancelledRef.current) setRegistered(!!r.registered); })
@@ -73,13 +76,42 @@ export default function SubscriptionChannelModal({ visible, existingIds = [], on
 
     const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+    const newFlowId = () => (crypto?.randomUUID?.() || `flow-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
+    // 阶段文案:建议取值给中文标签,未知阶段原样显示;detail 若有则优先显示 detail。
+    const stageText = (s, detail) => {
+        if (detail) return detail;
+        const labels = {
+            reading_email: t('subChannel.stageReadingEmail', null, '正在读取邮件…'),
+            authorizing: t('subChannel.stageAuthorizing', null, '正在授权…'),
+            waiting_email: t('subChannel.stageWaitingEmail', null, '等待授权邮件…'),
+            done: t('subChannel.stageDone', null, '登录完成')
+        };
+        return labels[s] || s;
+    };
+
+    // 登录进行中并发轮询平台的阶段(由登录模块/适配器按同一 flow_id 上报),拿不到就不显示、回落转圈。
+    const pollProgress = async flowId => {
+        pollingProgressRef.current = true;
+        while (pollingProgressRef.current && !cancelledRef.current) {
+            try {
+                const r = await api.get('/enhanced/subscription/login/progress', { flow_id: flowId });
+                if (r?.found) setStage(stageText(r.stage, r.detail));
+            } catch { /* 阶段展示是增强,拿不到就忽略 */ }
+            await delay(2000);
+        }
+    };
+
     const runLogin = async () => {
         if (loggingIn || saving) return;
+        const flowId = newFlowId();
         setLoggingIn(true);
         setError(null);
+        setStage('');
+        pollProgress(flowId); // 不 await,和登录请求并发
         try {
-            // 登录那一下由用户的登录模块执行;平台只发起调用并消费返回。
-            let res = await api.post('/enhanced/subscription/login', { account: form.account.trim() }, { timeout: LOGIN_CLIENT_TIMEOUT_MS });
+            // 登录那一下由用户的登录模块执行;平台只发起调用并消费返回。flow_id 让阶段上报与展示对齐。
+            let res = await api.post('/enhanced/subscription/login', { account: form.account.trim(), flow_id: flowId }, { timeout: LOGIN_CLIENT_TIMEOUT_MS });
             // 异步方案(b):进行中 → 带 handle 轮询到完成/超时。
             let attempts = 0;
             while (res?.pending && res.handle) {
@@ -96,7 +128,8 @@ export default function SubscriptionChannelModal({ visible, existingIds = [], on
         } catch (err) {
             if (!cancelledRef.current) setError(err);
         } finally {
-            if (!cancelledRef.current) setLoggingIn(false);
+            pollingProgressRef.current = false;
+            if (!cancelledRef.current) { setLoggingIn(false); setStage(''); }
         }
     };
 
@@ -216,7 +249,7 @@ export default function SubscriptionChannelModal({ visible, existingIds = [], on
                     <Button loading={loggingIn} disabled={saving} onClick={runLogin}>
                         {t('subChannel.login', null, '一键登录导入')}
                     </Button>
-                    {loggingIn && <Text type="tertiary" size="small">{t('subChannel.loggingIn', null, '登录进行中,可能需要在邮件里授权…')}</Text>}
+                    {loggingIn && <Text type="tertiary" size="small">{stage || t('subChannel.loggingIn', null, '登录进行中,可能需要在邮件里授权…')}</Text>}
                     {imported && !loggingIn && <Tag color="green">{t('subChannel.importOk', null, '已导入连接信息')}</Tag>}
                 </Space>
             )}
