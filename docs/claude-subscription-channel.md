@@ -108,10 +108,12 @@ func init() {
 ## C. 异步登录(登录要点邮件)——二选一,告诉平台用哪种
 
 - **(a) 阻塞式**:`LoginProvider` 阻塞到登录完成或超时,直接返回最终 `LoginResult`/`error`。
-  平台单次调用超时默认 **120s**。按钮会一直转圈等它返回。**最简单,推荐先用这个。**
+  平台单次调用超时默认 **8 分钟**(`subscription.New().Timeout`,已设成 ≥ 登录模块阻塞上限;
+  需要再长可构造 `&Service{Timeout: ...}`),前端那条登录请求也等到约 9 分钟,好让平台的 504 文案先回来。
+  按钮会一直转圈等它返回。**最简单,推荐先用这个。** 请在实现里尊重 `ctx`(到期尽快返回)。
 - **(b) 轮询式**:`LoginProvider` 立即返回 `{Pending:true, Handle:"<你生成的id>"}`;
   另外 `subscription.RegisterPoller(func(ctx, handle) (LoginResult, error){...})`。
-  平台每 **3s** 调一次 `/poll`,最多约 **3 分钟**,直到你返回 `{Pending:false, ...最终结果}` 或 `error`。
+  平台每 **3s** 调一次 `/poll`,最多约 **6 分钟**,直到你返回 `{Pending:false, ...最终结果}` 或 `error`。
 
 ## D. 容错(平台绝不卡死)
 

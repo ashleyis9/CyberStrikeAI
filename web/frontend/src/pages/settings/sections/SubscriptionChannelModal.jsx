@@ -20,7 +20,10 @@ const { Text } = Typography;
 
 const EMPTY = { channelId: '', name: '', account: '', baseUrl: '', apiKey: '', model: '', contextWindow: '', maxCompletion: '' };
 const POLL_INTERVAL_MS = 3000;
-const POLL_MAX_ATTEMPTS = 60; // 约 3 分钟上限,防异步登录永不完成时无限轮询
+const POLL_MAX_ATTEMPTS = 120; // 约 6 分钟上限,防异步登录永不完成时无限轮询
+// 阻塞式(a)登录可能慢(邮件授权+浏览器自动授权,实测上限约 5m30s),这条请求要等够久——
+// 默认 api 超时只有 60s 会提前把它掐断。设成略大于平台侧 8 分钟超时,好让平台的 504 文案先回来。
+const LOGIN_CLIENT_TIMEOUT_MS = 9 * 60 * 1000;
 
 function numberOrZero(raw) {
     const value = Number(String(raw).trim());
@@ -76,7 +79,7 @@ export default function SubscriptionChannelModal({ visible, existingIds = [], on
         setError(null);
         try {
             // 登录那一下由用户的登录模块执行;平台只发起调用并消费返回。
-            let res = await api.post('/enhanced/subscription/login', { account: form.account.trim() });
+            let res = await api.post('/enhanced/subscription/login', { account: form.account.trim() }, { timeout: LOGIN_CLIENT_TIMEOUT_MS });
             // 异步方案(b):进行中 → 带 handle 轮询到完成/超时。
             let attempts = 0;
             while (res?.pending && res.handle) {

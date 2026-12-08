@@ -37,10 +37,12 @@ type Service struct {
 	Timeout time.Duration
 }
 
-// New 构造一个带默认超时的订阅服务。登录含邮件授权可能偏慢,给 120s;用户模块若用轮询式(b),
-// 单次 poll 调用应快速返回 pending,故同一超时足够。
+// New 构造一个带默认超时的订阅服务。阻塞式(a)登录含邮件授权+浏览器自动授权可能很慢
+// (实测登录模块阻塞上限约 5 分 30 秒),平台侧超时必须 ≥ 它否则会提前把请求掐断,
+// 故默认给 8 分钟留足裕量;轮询式(b)单次 poll 很快返回 pending,同一超时也够用。
+// 需要改时直接构造 &Service{Timeout: ...}。
 func New() *Service {
-	return &Service{Timeout: 120 * time.Second}
+	return &Service{Timeout: 8 * time.Minute}
 }
 
 // RegisterRoutes 挂载订阅登录接口(建议挂在需鉴权的 protected 组):
