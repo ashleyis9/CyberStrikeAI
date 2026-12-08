@@ -1,0 +1,136 @@
+# Claude 订阅号渠道 —— 平台侧外壳与登录模块对接契约(内嵌登录模块形态)
+
+本功能在「系统设置 → 模型与工具 → 模型通道与连接测试」里新增入口
+**「添加 Claude 订阅号」**。形态:平台内加一个按钮 →(手动填 / 一键登录导入)→
+回填成一条普通的 `openai_compatible` 渠道 → 连接测试 / 拉模型 / 选模型(与其它渠道一致)。
+
+## 严格边界(务必理解)
+
+- **登录 / OAuth / 凭据存储 / setup-token / 请求指纹 / 防封,全部由用户自写的「登录模块」负责,
+  本仓库一行都不写、不实现、不调外部登录、不背书。**
+- 平台只提供:**接入点(hook)+ 按钮 + 调用 + 等待/轮询 + 回填 + 渠道的保存/测试/拉模型/选择**。
+- 登录逻辑留空给用户的模块对接;**未注册登录模块时,平台自动回退为「只支持手动填」**。
+- 用订阅登录态驱动平台自动调用的合规/封号风险由用户自负,与本入口无关。
+
+## 平台侧实现落点
+
+- 后端扩展层:`enhanced/subscription/`
+  - `provider.go` —— 登录入口 hook(`LoginProvider`/`LoginPoller`)、注册 API、结果→渠道草稿归一
+  - `http.go` —— `GET /enhanced/subscription/status`、`POST /enhanced/subscription/login`、`POST /enhanced/subscription/poll`
+- 主干接线钩子(最小改动):
+  - `internal/handler/config_ai_channel.go` —— `AIChannelUpdate` 的 `create` 字段,允许「添加渠道」新建一条通道(复用现有保存/校验/应用管线);默认 `false` 时行为与历史完全一致。
+  - `internal/app/app.go` —— 注册 `subscription.New().RegisterRoutes(protected)`(一行)。
+- 前端:`web/frontend/src/pages/settings/sections/SubscriptionChannelModal.jsx` + `ProbePanel.jsx` 头部「添加 Claude 订阅号」按钮。
+
+---
+
+## A. 你的登录模块(你写)如何注册
+
+在你的包里实现登录逻辑,并在 `init()` 时把它挂到平台的注册点。平台启动即能发现。
+
+```go
+package yourloginmodule
+
+import (
+    "context"
+    "cyberstrike-ai/enhanced/subscription"
+)
+
+func init() {
+    // 阻塞式(a):阻塞到登录完成或超时,直接返回结果/错误。
+    subscription.Register(func(ctx context.Context, account string) (subscription.LoginResult, error) {
+        // account 是前端「账号/实例名」输入框的值(可能为空)。
+        // 在这里执行你的 Claude 订阅登录:开浏览器 OAuth / 邮件确认 / setup-token,随你。
+        // 期间请尊重 ctx(ctx.Done() 到了就尽快返回 ctx.Err(),平台已设超时)。
+        return subscription.LoginResult{
+            BaseURL:       "http://127.0.0.1:8787/v1",
+            Key:           "sk-...",                       // = BRIDGE_KEY
+            Models:        []string{"claude-opus-4-1"},    // 可选
+            Model:         "claude-opus-4-1",              // 可选;缺省取 Models[0]
+            ContextWindow: 200000,                          // 可选
+            MaxOutput:     32000,                           // 可选 = max_completion_tokens
+            Name:          "Claude 订阅-主力",              // 可选:渠道展示名
+        }, nil
+    })
+
+    // 异步方案(b)可选:若登录是异步的(等邮件授权),改成立即返回 Pending+Handle,
+    // 再实现 RegisterPoller 供平台轮询。见下方 §C。
+}
+```
+
+> 平台把这个包 import 进来即可触发 `init()` 注册(例如在平台的某个装配点空导入
+> `_ "你的模块路径"`)。注册点是 `subscription.Register` / `subscription.RegisterPoller`,
+> 不是裸包级变量,避免并发读写竞态。
+
+### `LoginResult` 字段(权威)
+
+| 字段 | Go 类型 | JSON | 含义 | 缺省 |
+| --- | --- | --- | --- | --- |
+| `BaseURL` | string | `base_url` | 回填给渠道的 OpenAI 兼容端点 | **必填**,空则平台报错 |
+| `Key` | string | `key` | 回填给渠道的 `api_key`(BRIDGE_KEY) | **必填**,空则平台报错 |
+| `Models` | []string | `models` | 可用模型列表 | 可选,回填「选择模型」下拉 |
+| `Model` | string | `model` | 默认模型 | 缺省取 `Models[0]` |
+| `ContextWindow` | int | `context_window` | 上下文窗口 | 可选 |
+| `MaxOutput` | int | `max_output` | 最大输出 tokens | 可选 |
+| `Name` | string | `name` | 渠道展示名 | 可选 |
+| `Pending` | bool | `pending` | 仅异步(b):登录进行中 | 见 §C |
+| `Handle` | string | `handle` | 仅异步(b):轮询句柄 | 见 §C |
+
+---
+
+## B. 平台端点(平台已实现,给你参考)
+
+### `GET /enhanced/subscription/status`
+前端据此判断是否展示「一键登录导入」按钮。
+```json
+{ "registered": true }
+```
+
+### `POST /enhanced/subscription/login`
+按钮点击触发。请求:
+```json
+{ "account": "主力" }
+```
+响应二选一:
+- 已完成 → `{ "draft": { "provider":"openai_compatible","base_url":"...","api_key":"...","model":"...","models":[...],"context_window":200000,"max_completion_tokens":32000 } }`
+- 进行中(异步 b)→ `{ "pending": true, "handle": "<id>" }`
+
+未注册登录模块 → `HTTP 501 { "error":"...请改用手动填写...", "registered": false }`。
+
+### `POST /enhanced/subscription/poll`(异步 b)
+```json
+{ "handle": "<id>" }
+```
+响应同 `/login`:仍 `{pending:true,handle}` 或最终 `{draft}`。
+
+---
+
+## C. 异步登录(登录要点邮件)——二选一,告诉平台用哪种
+
+- **(a) 阻塞式**:`LoginProvider` 阻塞到登录完成或超时,直接返回最终 `LoginResult`/`error`。
+  平台单次调用超时默认 **120s**。按钮会一直转圈等它返回。**最简单,推荐先用这个。**
+- **(b) 轮询式**:`LoginProvider` 立即返回 `{Pending:true, Handle:"<你生成的id>"}`;
+  另外 `subscription.RegisterPoller(func(ctx, handle) (LoginResult, error){...})`。
+  平台每 **3s** 调一次 `/poll`,最多约 **3 分钟**,直到你返回 `{Pending:false, ...最终结果}` 或 `error`。
+
+## D. 容错(平台绝不卡死)
+
+- 未注册 → 501,前端回退只手动填。
+- 登录模块返回 `error` → 502,错误文案原样展示。
+- 超时(ctx 到期)→ 504。
+- 返回 `Pending:true` 但没给 `Handle` → 502(约定缺失)。
+- 返回缺 `base_url` / `key` → 502,明确报错。
+- 登录模块内部 `panic` → 平台兜住,502,不拖垮平台。
+
+## E. 手动填(不依赖登录模块,随时可用)
+
+弹窗里可直接填/粘 `base_url`、`BRIDGE_KEY`(= `api_key`)、模型名,点「保存为渠道」。
+对应你 VPS 侧 `./manage.sh info <实例>` 打印出的「交付信息」。这条不走登录模块。
+
+## F. 保存之后
+
+保存走现有 `PUT /api/config` 的 `ai_channel`(带 `create:true`)+ `POST /api/config/apply`,
+因此连接测试、`/config/list-models` 拉模型、选择/切换模型、故障切换、择优路由等能力对这条渠道全部自动可用,
+**与其它渠道完全一致,无需另造**。
+
+> 权威契约以本文件为准;对接规范参考 `/mnt/project-files/deploy/claude-订阅登录模块对接规范.md`。
