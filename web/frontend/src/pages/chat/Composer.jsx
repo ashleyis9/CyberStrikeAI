@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Banner, Button, Popover, Select, Tag, TextArea, Tooltip, Typography } from '@douyinfe/semi-ui';
 import { IconArrowUp, IconChevronDown, IconDesktop, IconFolder, IconPaperclip, IconPlus, IconShield, IconStop, IconUser } from '@douyinfe/semi-icons';
 import { useT } from '../../lib/i18n';
@@ -10,6 +10,14 @@ const { Text } = Typography;
 
 export const AGENT_MODES = ['single', 'deep', 'plan_execute', 'supervisor'];
 const CREATE_PROJECT = '__create_project__';
+
+// 剪贴板里的截图常无文件名（name 为空），补一个带扩展名的名字，便于上传与展示。
+function namePastedImage(file) {
+    if (file.name) return file;
+    const ext = (file.type.split('/')[1] || 'png').split('+')[0];
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    return new File([file], `pasted-${stamp}.${ext}`, { type: file.type });
+}
 
 export default function Composer({
     value,
@@ -43,6 +51,8 @@ export default function Composer({
 }) {
     const t = useT();
     const fileRef = useRef(null);
+    const dragDepth = useRef(0);
+    const [dragging, setDragging] = useState(false);
     const modeLabelId = useId();
     const projectLabelId = useId();
     const roleLabelId = useId();
@@ -149,6 +159,53 @@ export default function Composer({
         onSend();
     };
 
+    // 粘贴图片（如截图 Ctrl+V）：从剪贴板取出图片文件走与「选择附件」相同的上传路径。
+    // 仅拦截图片项，纯文本粘贴仍走默认行为（照常落入文本框）。
+    const handlePaste = event => {
+        if (blocked || !onPickFiles) return;
+        const items = Array.from(event.clipboardData?.items || []);
+        const files = items
+            .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+            .map(item => item.getAsFile())
+            .filter(Boolean)
+            .map(namePastedImage);
+        if (!files.length) return;
+        event.preventDefault();
+        onPickFiles(files);
+    };
+
+    const dragActive = event => Array.from(event.dataTransfer?.types || []).includes('Files');
+
+    const handleDragEnter = event => {
+        if (blocked || !onPickFiles || !dragActive(event)) return;
+        event.preventDefault();
+        dragDepth.current += 1;
+        setDragging(true);
+    };
+
+    const handleDragOver = event => {
+        if (blocked || !onPickFiles || !dragActive(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+    };
+
+    const handleDragLeave = event => {
+        if (!dragging) return;
+        event.preventDefault();
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDragging(false);
+    };
+
+    const handleDrop = event => {
+        dragDepth.current = 0;
+        setDragging(false);
+        if (blocked || !onPickFiles) return;
+        const files = Array.from(event.dataTransfer?.files || []);
+        if (!files.length) return;
+        event.preventDefault();
+        onPickFiles(files);
+    };
+
     return (
         <div className="chat-composer">
             {blocked && (
@@ -163,7 +220,20 @@ export default function Composer({
                 />
             )}
             <div className="chat-composer-shell">
-                <div className="chat-composer-box">
+                <div
+                    className={`chat-composer-box ${dragging ? 'is-dragover' : ''}`}
+                    onPaste={handlePaste}
+                    onDragEnter={handleDragEnter}
+                    onDragOver={handleDragOver}
+                    onDragLeave={handleDragLeave}
+                    onDrop={handleDrop}
+                >
+                    {dragging && (
+                        <div className="chat-composer-dropzone" aria-hidden="true">
+                            <IconPaperclip size="large" />
+                            <span>{t('chat.dropToUpload', null, '松开以上传文件')}</span>
+                        </div>
+                    )}
                     <div className="chat-composer-context">
                         <span id={modeLabelId} hidden>{t('chat.agentModeSelectAria', null, '选择对话执行模式')}</span>
                         <Select
@@ -264,7 +334,7 @@ export default function Composer({
                     />
                     <div className="chat-composer-toolbar">
                         <div className="chat-composer-controls">
-                            <Tooltip content={t('chat.selectFile', null, '选择附件')}>
+                            <Tooltip content={t('chat.selectFileHint', null, '选择附件（也可直接粘贴截图或拖拽文件到此）')}>
                                 <Button
                                     icon={<IconPlus />}
                                     theme="borderless"
