@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef } from 'react';
 import { Banner, Button, Popover, Select, Tag, TextArea, Tooltip, Typography } from '@douyinfe/semi-ui';
-import { IconArrowUp, IconChevronDown, IconDesktop, IconFolder, IconPaperclip, IconPlus, IconShield, IconStop, IconUser } from '@douyinfe/semi-icons';
+import { IconArrowUp, IconChevronDown, IconDesktop, IconFolder, IconHelpCircle, IconPaperclip, IconPlus, IconShield, IconStop, IconUser } from '@douyinfe/semi-icons';
 import { useT } from '../../lib/i18n';
 import { modelChannelName } from '../../lib/model-channel';
 import { ModelSettings } from './ChatSettings';
@@ -73,8 +73,20 @@ export default function Composer({
         title,
         label: (
             <span className="chat-mode-option">
-                <span>{title}</span>
-                <span className="chat-mode-option-description">{description}</span>
+                <span className="chat-mode-option-title">{title}</span>
+                <Tooltip content={description} position="right" trigger="hover" spacing={8}>
+                    <span
+                        className="chat-mode-option-help"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={description}
+                        onMouseDown={e => e.stopPropagation()}
+                        onClick={e => { e.stopPropagation(); e.preventDefault(); }}
+                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); } }}
+                    >
+                        <IconHelpCircle size="small" aria-hidden />
+                    </span>
+                </Tooltip>
             </span>
         )
     })), [t]);
