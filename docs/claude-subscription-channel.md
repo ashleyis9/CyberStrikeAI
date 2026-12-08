@@ -171,11 +171,12 @@ login-module 里,平台不碰、不校验阶段取值(**未知阶段原样透传
 ### 已附带的 drop-in 适配器(你那边零 Go 代码)
 仓库已带 `enhanced/subscription/login_local.go` —— 平台侧的调用外壳(纯 HTTP 转发,不含任何登录/凭据逻辑):
 `init()` 里注册登录入口,阻塞式调 `POST 127.0.0.1:18900/login`,并后台轮询你现有的
-`GET 127.0.0.1:18900/flow/status` 把阶段(方式 A)转报给平台。**你的 node login-module 一行不用改。**
+`GET 127.0.0.1:18900/flow/status?account=<account>` 把阶段(方式 A)转报给平台。**你的 node login-module 一行不用改。**
 要对接的地址/字段**只在这一个文件**:
 - login-module 根地址 → 常量 `loginModuleBaseURL`(默认 `http://127.0.0.1:18900`)
 - `/login` 返回字段 → `loginResp{base_url,key,model,context_window,max_output_tokens}`
-- `/flow/status` 返回字段 → `flowStatusResp{stage,detail}`
+- `/flow/status` 返回字段 → `flowStatusResp{stage,detail}`;轮询按 login-module 要求带
+  `?account=<URL 编码的 account>` 定位登录流(不带会一直返回 `idle`,阶段显示不出来)
 
 名字/地址对不上就改这一处,其它文件不动。不想用一键登录(只手动填)可直接删掉本文件。
 

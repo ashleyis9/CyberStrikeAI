@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -54,7 +55,7 @@ func loginViaLocalModule(ctx context.Context, account string) (LoginResult, erro
 	stop := make(chan struct{})
 	defer close(stop)
 	if flowID != "" {
-		go reportFlowStages(ctx, flowID, stop)
+		go reportFlowStages(ctx, flowID, account, stop)
 	}
 
 	// 阻塞式登录:调用户本机 login-module,等它完成返回连接信息。
@@ -86,7 +87,7 @@ func loginViaLocalModule(ctx context.Context, account string) (LoginResult, erro
 }
 
 // reportFlowStages 每秒轮询一次 /flow/status,把阶段转报给平台;登录返回或 ctx 结束即停。
-func reportFlowStages(ctx context.Context, flowID string, stop <-chan struct{}) {
+func reportFlowStages(ctx context.Context, flowID, account string, stop <-chan struct{}) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -96,15 +97,18 @@ func reportFlowStages(ctx context.Context, flowID string, stop <-chan struct{}) 
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if s, d := fetchFlowStatus(ctx); s != "" {
+			if s, d := fetchFlowStatus(ctx, account); s != "" {
 				ReportProgress(flowID, s, d)
 			}
 		}
 	}
 }
 
-func fetchFlowStatus(ctx context.Context) (string, string) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, loginModuleBaseURL+"/flow/status", nil)
+// fetchFlowStatus 读 login-module 的 /flow/status。它需要 ?account=<名字> 定位对应登录流,
+// 没有 account 时 login-module 返回 {stage:"idle"},所以这里必须带上 account。
+func fetchFlowStatus(ctx context.Context, account string) (string, string) {
+	statusURL := loginModuleBaseURL + "/flow/status?account=" + url.QueryEscape(account)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, statusURL, nil)
 	if err != nil {
 		return "", ""
 	}
