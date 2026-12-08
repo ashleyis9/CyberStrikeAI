@@ -1316,6 +1316,7 @@ func setupRoutes(
 		protected.GET("/external-mcp", externalMCPHandler.GetExternalMCPs)
 		protected.GET("/external-mcp/stats", externalMCPHandler.GetExternalMCPStats)
 		protected.GET("/external-mcp/:name", externalMCPHandler.GetExternalMCP)
+		protected.POST("/external-mcp/import", externalMCPHandler.ImportExternalMCP)
 		protected.PUT("/external-mcp/:name", externalMCPHandler.AddOrUpdateExternalMCP)
 		protected.DELETE("/external-mcp/:name", externalMCPHandler.DeleteExternalMCP)
 		protected.POST("/external-mcp/:name/start", externalMCPHandler.StartExternalMCP)
