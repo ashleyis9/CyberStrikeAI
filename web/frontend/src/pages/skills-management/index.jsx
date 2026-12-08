@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
-import { Button, Form, Input, List, Space, Tag, TextArea, Typography } from '@douyinfe/semi-ui';
-import { IconDelete, IconPlus, IconRefresh, IconSearch } from '@douyinfe/semi-icons';
+import { useEffect, useRef, useState } from 'react';
+import { Banner, Button, Form, Input, List, Space, Tag, TextArea, Typography } from '@douyinfe/semi-ui';
+import { IconDelete, IconPlus, IconRefresh, IconSearch, IconUpload } from '@douyinfe/semi-icons';
 import { api } from '../../lib/http';
 import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
 import { useDebounced, useResource } from '../../components/hooks';
-import { DataTable, ErrorBanner, KeyValueList, MarkdownView, PageHeader, SectionCard, confirmAction, toastError, toastSuccess, Drawer } from '../../components/ui';
+import { DataTable, ErrorBanner, KeyValueList, MarkdownView, PageHeader, SectionCard, confirmAction, toastError, toastSuccess, toastWarning, Drawer } from '../../components/ui';
 import { formatBytes, formatDateTime } from '../../lib/format';
 
 const { Text } = Typography;
@@ -22,6 +22,7 @@ export default function SkillsManagementPage() {
     const [detail, setDetail] = useState(null);
     const [editor, setEditor] = useState(null);
     const [saving, setSaving] = useState(false);
+    const [importing, setImporting] = useState(false);
 
     const skills = useResource(
         () => api.get('/skills', { search: debounced || undefined, limit: pageSize, offset: (page - 1) * pageSize }),
@@ -92,6 +93,7 @@ export default function SkillsManagementPage() {
                 extra={(
                     <Space>
                         <Button icon={<IconRefresh />} onClick={() => skills.reload()} loading={skills.loading}>刷新</Button>
+                        {canWrite && <Button icon={<IconUpload />} onClick={() => setImporting(true)}>上传 / 批量导入</Button>}
                         {canWrite && <Button theme="solid" type="primary" icon={<IconPlus />} onClick={() => setEditor({ form: {} })}>新建技能</Button>}
                     </Space>
                 )}
@@ -122,8 +124,188 @@ export default function SkillsManagementPage() {
                 </Form>
             </Drawer>
 
+            <SkillImport
+                visible={importing}
+                onClose={() => setImporting(false)}
+                onImported={() => skills.reload()}
+            />
+
             <SkillDetail skill={detail} onClose={() => setDetail(null)} canWrite={canWrite} />
         </div>
+    );
+}
+
+const STATUS_META = {
+    created: { color: 'green', text: '新建' },
+    overwritten: { color: 'blue', text: '已覆盖' },
+    conflict: { color: 'amber', text: '冲突（已跳过）' },
+    failed: { color: 'red', text: '失败' }
+};
+
+function SkillImport({ visible, onClose, onImported }) {
+    const [files, setFiles] = useState([]);
+    const [results, setResults] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const fileInputRef = useRef(null);
+    const dirInputRef = useRef(null);
+
+    useEffect(() => {
+        if (!visible) {
+            setFiles([]);
+            setResults(null);
+            setBusy(false);
+        }
+    }, [visible]);
+
+    const addFiles = incoming => {
+        const list = Array.from(incoming || []);
+        if (!list.length) return;
+        setResults(null);
+        setFiles(prev => {
+            const seen = new Set(prev.map(f => (f.webkitRelativePath || f.name) + ':' + f.size));
+            const merged = [...prev];
+            for (const f of list) {
+                const key = (f.webkitRelativePath || f.name) + ':' + f.size;
+                if (!seen.has(key)) { merged.push(f); seen.add(key); }
+            }
+            return merged;
+        });
+    };
+
+    const removeFile = idx => setFiles(prev => prev.filter((_, i) => i !== idx));
+
+    const doImport = async (overwriteNames = null) => {
+        if (!files.length || busy) return;
+        setBusy(true);
+        try {
+            const fd = new FormData();
+            for (const f of files) {
+                fd.append('files', f, f.webkitRelativePath || f.name);
+            }
+            if (overwriteNames === '*') {
+                fd.append('overwrite', '*');
+            } else if (Array.isArray(overwriteNames) && overwriteNames.length) {
+                fd.append('overwrite', overwriteNames.join(','));
+            }
+            const payload = await api.post('/skills/import', fd, { timeout: 180000 });
+            setResults(payload || {});
+            const summary = payload?.summary || {};
+            if ((summary.created || 0) + (summary.overwritten || 0) > 0) {
+                toastSuccess(payload?.message || '导入完成');
+                onImported && onImported();
+            } else if (summary.failed || summary.conflict) {
+                toastWarning(payload?.message || '导入未新增技能');
+            }
+        } catch (error) {
+            toastError(error, '导入失败');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const conflicts = Array.isArray(results?.results)
+        ? results.results.filter(r => r.status === 'conflict').map(r => r.name)
+        : [];
+
+    const footer = (
+        <Space>
+            <Button onClick={onClose}>关闭</Button>
+            {conflicts.length > 0 && (
+                <Button type="warning" loading={busy} onClick={() => doImport(conflicts)}>
+                    覆盖 {conflicts.length} 个冲突项并重导
+                </Button>
+            )}
+            <Button theme="solid" type="primary" loading={busy} disabled={!files.length} onClick={() => doImport(null)}>
+                开始导入（{files.length}）
+            </Button>
+        </Space>
+    );
+
+    return (
+        <Drawer title="上传 / 批量导入技能" visible={visible} onCancel={onClose} width={720} footer={footer}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <Banner
+                    type="info"
+                    closable={false}
+                    description={(
+                        <div style={{ fontSize: 13 }}>
+                            支持三种方式：①一个或多个 <b>.md</b>（每个文件即一个技能，目录名取自 front matter 的 name）；
+                            ②选择<b>整个技能目录</b>（含 SKILL.md 及附属脚本/文件）；③一个 <b>.zip</b>（内含一个或多个
+                            <code> 技能名/SKILL.md </code>结构）。导入前逐个校验，失败项跳过不影响其它；同名默认<b>不覆盖</b>，需确认后覆盖。
+                        </div>
+                    )}
+                />
+
+                <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept=".md,.zip"
+                    style={{ display: 'none' }}
+                    onChange={e => { addFiles(e.target.files); e.target.value = ''; }}
+                />
+                <input
+                    ref={dirInputRef}
+                    type="file"
+                    webkitdirectory=""
+                    directory=""
+                    multiple
+                    style={{ display: 'none' }}
+                    onChange={e => { addFiles(e.target.files); e.target.value = ''; }}
+                />
+                <Space>
+                    <Button icon={<IconUpload />} onClick={() => fileInputRef.current?.click()}>选择文件（.md / .zip）</Button>
+                    <Button icon={<IconUpload />} onClick={() => dirInputRef.current?.click()}>选择技能目录</Button>
+                    {files.length > 0 && <Button theme="borderless" type="tertiary" onClick={() => { setFiles([]); setResults(null); }}>清空</Button>}
+                </Space>
+
+                {files.length > 0 && (
+                    <div style={{ border: '1px solid var(--semi-color-border)', borderRadius: 8, maxHeight: 220, overflow: 'auto' }}>
+                        <List
+                            dataSource={files}
+                            renderItem={(f, idx) => (
+                                <List.Item
+                                    main={<Text size="small" ellipsis={{ showTooltip: true }}>{f.webkitRelativePath || f.name}</Text>}
+                                    extra={(
+                                        <Space>
+                                            <Text type="tertiary" size="small">{formatBytes(f.size)}</Text>
+                                            <Button size="small" theme="borderless" type="danger" icon={<IconDelete />} onClick={() => removeFile(idx)} />
+                                        </Space>
+                                    )}
+                                />
+                            )}
+                        />
+                    </div>
+                )}
+
+                {results && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <Text strong>{results.message}</Text>
+                        <div style={{ border: '1px solid var(--semi-color-border)', borderRadius: 8, maxHeight: 280, overflow: 'auto' }}>
+                            <List
+                                dataSource={Array.isArray(results.results) ? results.results : []}
+                                emptyContent="无结果"
+                                renderItem={r => {
+                                    const meta = STATUS_META[r.status] || { color: 'grey', text: r.status };
+                                    return (
+                                        <List.Item
+                                            main={(
+                                                <Space vertical spacing={0} align="start">
+                                                    <Text size="small" strong>{r.name || r.source || '—'}</Text>
+                                                    {r.reason && <Text type="tertiary" size="small">{r.reason}</Text>}
+                                                    {r.source && r.source !== r.name && <Text type="quaternary" size="small">来源：{r.source}</Text>}
+                                                </Space>
+                                            )}
+                                            extra={<Tag color={meta.color}>{meta.text}</Tag>}
+                                        />
+                                    );
+                                }}
+                            />
+                        </div>
+                    </div>
+                )}
+            </div>
+        </Drawer>
     );
 }
 

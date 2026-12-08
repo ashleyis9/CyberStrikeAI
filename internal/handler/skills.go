@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -381,6 +382,121 @@ func (h *SkillsHandler) CreateSkill(c *gin.Context) {
 			"name": req.Name,
 			"path": skillDir,
 		},
+	})
+}
+
+// ImportSkills 批量导入技能（multipart 上传：单个/多个 .md、技能目录、或 zip 压缩包）。
+// 表单字段：
+//   - files      : 一个或多个文件（.md / .zip / 目录上传时各文件携带相对路径）
+//   - overwrite  : 允许覆盖的目录名，逗号分隔；传 "*" 表示全部覆盖（默认不覆盖，冲突跳过）
+func (h *SkillsHandler) ImportSkills(c *gin.Context) {
+	// 限制单次请求体体积，避免超大上传打满内存/磁盘。
+	const maxRequestBytes = skillpackage.MaxImportTotalBytes + (8 << 20)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRequestBytes)
+
+	form, err := c.MultipartForm()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "读取上传内容失败: " + err.Error()})
+		return
+	}
+	headers := form.File["files"]
+	if len(headers) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "未收到任何上传文件（表单字段 files）"})
+		return
+	}
+	if len(headers) > skillpackage.MaxImportFiles {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("上传文件数超过 %d 上限", skillpackage.MaxImportFiles)})
+		return
+	}
+
+	// 解析 overwrite 集合。
+	overwriteAll := false
+	overwriteSet := map[string]bool{}
+	for _, raw := range form.Value["overwrite"] {
+		for _, part := range strings.Split(raw, ",") {
+			p := strings.TrimSpace(part)
+			if p == "" {
+				continue
+			}
+			if p == "*" {
+				overwriteAll = true
+				continue
+			}
+			overwriteSet[p] = true
+		}
+	}
+
+	var vfiles []skillpackage.VirtualFile
+	for _, fh := range headers {
+		f, err := fh.Open()
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "打开上传文件失败: " + err.Error()})
+			return
+		}
+		content, err := io.ReadAll(f)
+		f.Close()
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "读取上传文件失败: " + err.Error()})
+			return
+		}
+		name := fh.Filename
+		vfiles = append(vfiles, skillpackage.VirtualFile{
+			Name:    name,
+			Content: content,
+			IsZip:   strings.HasSuffix(strings.ToLower(name), ".zip"),
+		})
+	}
+
+	candidates, failures := skillpackage.PlanImport(vfiles)
+	if len(candidates) > skillpackage.MaxImportSkills {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("本次导入技能数 %d 超过 %d 上限", len(candidates), skillpackage.MaxImportSkills)})
+		return
+	}
+
+	results := make([]skillpackage.ImportResult, 0, len(candidates)+len(failures))
+	results = append(results, failures...)
+
+	created, overwritten, conflict, failed := 0, 0, 0, len(failures)
+	for _, cand := range candidates {
+		ow := overwriteAll || overwriteSet[cand.DirName]
+		res := skillpackage.WriteCandidate(h.skillsRootAbs(), cand, ow)
+		results = append(results, res)
+		switch res.Status {
+		case "created":
+			created++
+		case "overwritten":
+			overwritten++
+		case "conflict":
+			conflict++
+		default:
+			failed++
+		}
+	}
+
+	h.logger.Info("批量导入技能",
+		zap.Int("created", created),
+		zap.Int("overwritten", overwritten),
+		zap.Int("conflict", conflict),
+		zap.Int("failed", failed))
+	if h.audit != nil {
+		h.audit.RecordOK(c, "skill", "import", "批量导入 Skill", "skill", "", map[string]interface{}{
+			"created":     created,
+			"overwritten": overwritten,
+			"conflict":    conflict,
+			"failed":      failed,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": fmt.Sprintf("导入完成：新建 %d，覆盖 %d，冲突 %d，失败 %d", created, overwritten, conflict, failed),
+		"summary": gin.H{
+			"created":     created,
+			"overwritten": overwritten,
+			"conflict":    conflict,
+			"failed":      failed,
+			"total":       len(results),
+		},
+		"results": results,
 	})
 }
 

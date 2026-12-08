@@ -1616,6 +1616,7 @@ func setupRoutes(
 		protected.PUT("/skills/:name/file", skillsHandler.PutSkillPackageFile)
 		protected.GET("/skills/:name/bound-roles", skillsHandler.GetSkillBoundRoles)
 		protected.POST("/skills", skillsHandler.CreateSkill)
+		protected.POST("/skills/import", skillsHandler.ImportSkills)
 		protected.PUT("/skills/:name", skillsHandler.UpdateSkill)
 		protected.DELETE("/skills/:name", skillsHandler.DeleteSkill)
 		protected.DELETE("/skills/:name/stats", skillsHandler.ClearSkillStatsByName)
