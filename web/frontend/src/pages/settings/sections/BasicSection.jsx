@@ -71,6 +71,17 @@ export default function BasicSection() {
         const defaultId = data.ai?.default_channel;
         const tools = Array.isArray(data.tools) ? data.tools : [];
         const enabledTools = tools.filter(tool => tool.enabled).length;
+        const visionModel = (data.vision?.model || '').trim();
+        const visionIsAuto = visionModel === '' || visionModel.toLowerCase() === 'auto';
+        let visionValue = '未启用';
+        if (data.vision?.enabled) {
+            if (visionIsAuto) {
+                const followed = defaultId ? (channels[defaultId]?.model || '').trim() : '';
+                visionValue = followed ? `自动（跟随默认：${followed}）` : '自动（跟随默认）';
+            } else {
+                visionValue = visionModel;
+            }
+        }
         return [
             { label: t('settings.defaultChannel', null, '默认 AI 通道'), value: defaultId ? modelChannelName(defaultId, channels[defaultId]) : '—' },
             {
@@ -83,7 +94,7 @@ export default function BasicSection() {
             },
             {
                 label: t('settings.visionLabel', null, '视觉模型'),
-                value: data.vision?.enabled ? (data.vision.model || '已启用') : '未启用'
+                value: visionValue
             },
             { label: t('settings.knowledge.title', null, '知识库'), value: data.knowledge?.enabled ? '已启用' : '未启用' },
             { label: 'C2', value: data.c2?.enabled ? '已启用' : '未启用' }
