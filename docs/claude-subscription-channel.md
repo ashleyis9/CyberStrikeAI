@@ -140,20 +140,23 @@ func init() {
 平台只负责**接收并暂存阶段 + 前端轮询展示**;登录/读邮件/浏览器自动化那段逻辑仍全在你的
 login-module 里,平台不碰、不校验阶段取值(**未知阶段原样透传显示**)。
 
-### flow_id 怎么对齐
-1. 前端发起登录时**自己生成一个 `flow_id`**,随 `POST /enhanced/subscription/login` 一起发:
-   `{ "account": "...", "flow_id": "<uuid>" }`,并同时开始按这个 `flow_id` 轮询阶段。
-2. 平台把 `flow_id` 放进 ctx,你的登录入口用 `subscription.FlowID(ctx)` 取出。
-3. 你把 `flow_id` 透传给 login-module(例如放进你调 `127.0.0.1:18900/login` 的请求体);
-   login-module 在推进时就带着同一个 `flow_id` 上报阶段。推送与轮询靠它对齐。
+### flow_id 全自动,你不用生成也不用管理
+- **平台前端在你点登录时自动生成一个 `flow_id`**,随 `POST /enhanced/subscription/login` 一起发,
+  并自动按它轮询阶段。你**完全不碰 flow_id 的生成/传参/轮询**。
+- 平台把这个 `flow_id` 放进 ctx,你的 Go 适配器用 `subscription.FlowID(ctx)` 就能取到它。
+- 你唯一要做的,是把"登录走到哪一步"这个**只有你 login-module 才知道的信号**按这个 flow_id 回报给平台。
+  阶段的"信号源"物理上在你代码里(平台无从得知读邮件/授权走到哪步),所以只能你来;**但完全可选**——不报就只是弹窗转圈。
 
-### 上报阶段(两种方式任选)
-- **HTTP(login-module 直接推)**:`POST /enhanced/subscription/login/progress`
+### 上报阶段(两种任选,推荐 (A) 你的 node 零改动)
+- **(A) Go 适配器轮询你现有的 `/flow/status` 转推(推荐,node 不用改)**:
+  适配器拿到 `flowID := subscription.FlowID(ctx)` 后,起个 goroutine 轮询你 login-module 现有的
+  `http://127.0.0.1:18900/flow/status`,把拿到的阶段转调 `subscription.ReportProgress(flowID, stage, detail)`。
+  这样你的 node login-module 一行都不用改,flow_id 只在平台 + 适配器之间流转。
+- **(B) node 直接 HTTP 推**:把 `flowID` 透传进调 node 的请求体,node 推进时自己 POST:
   ```json
-  { "flow_id": "<uuid>", "stage": "reading_email", "detail": "正在读取第 2 封邮件" }
+  POST /enhanced/subscription/login/progress
+  { "flow_id": "<平台给的 flowID>", "stage": "reading_email", "detail": "正在读取第 2 封邮件" }
   ```
-- **Go 适配器内直接推**:`subscription.ReportProgress(flowID, stage, detail)`
-  (例如你的适配器起个 goroutine 轮询 login-module 的 `/flow/status`,把结果转推给平台)。
 
 `stage` 建议取值(**不强制、不校验**):`reading_email` / `waiting_email` / `authorizing` / `done`;
 前端对这几个给了中文标签,其它值原样显示。`detail` 是可选自定义文案,给了就优先显示 `detail`。
