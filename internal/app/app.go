@@ -17,6 +17,7 @@ import (
 
 	"cyberstrike-ai/enhanced"
 	"cyberstrike-ai/enhanced/ai"
+	"cyberstrike-ai/enhanced/bypass"
 	"cyberstrike-ai/enhanced/execroute"
 	"cyberstrike-ai/enhanced/logsan"
 	"cyberstrike-ai/enhanced/policy"
@@ -1177,6 +1178,8 @@ func setupRoutes(
 		app.enhancedCtl.RegisterRoutes(protected)
 		// enhanced 阶段三: AI 择优路由热切接口 (查看/热切渠道画像 + 手动试跑)
 		app.aiRouter.RegisterRoutes(protected, app.config)
+		// enhanced 旁路提问: 针对某个中间过程块的一次性/附属问答 (不写主历史, 复用当前渠道)
+		bypass.RegisterRoutes(protected, app.config)
 		// enhanced 阶段九: 执行设备列表/备注名/选择接口
 		app.execRouter.RegisterRoutes(protected)
 		// enhanced 阶段四: 防卡死 / 沙箱 / 交付验收 的运行时接口

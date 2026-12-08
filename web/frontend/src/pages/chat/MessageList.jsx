@@ -6,6 +6,8 @@ import { CopyButton, ErrorBanner } from '../../components/ui';
 import { useT } from '../../lib/i18n';
 import { formatDateTime } from '../../lib/format';
 import TurnBody from './TurnBody';
+import BypassAsk from './BypassAsk';
+import { turnToContextText } from './bypassContext';
 import { LIVE_STATUS_META, buildHistoryBlocks } from './stream';
 
 const { Paragraph, Text } = Typography;
@@ -200,6 +202,22 @@ export default function MessageList({
         if (newlyCompleted || stickRef.current) scrollToLatest(false);
     }, [signature, summaryKey, loading, scrollToLatest]);
 
+    const buildGlobalContext = useCallback(() => {
+        const label = t('chat.bypassGlobalTitle', null, '旁路提问 · 任务总控');
+        if (live && ((live.blocks && live.blocks.length) || (live.text && live.text.trim()))) {
+            return { blockKind: 'conversation', blockLabel: label, blockContent: turnToContextText(live.blocks, live.text) };
+        }
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+            const m = list[i];
+            if (m && m.role === 'assistant') {
+                const blocks = buildHistoryBlocks(m);
+                return { blockKind: 'conversation', blockLabel: label, blockContent: turnToContextText(blocks, m.content) };
+            }
+        }
+        const last = list[list.length - 1];
+        return { blockKind: 'conversation', blockLabel: label, blockContent: last ? String(last.content || '') : '' };
+    }, [live, list, t]);
+
     const hasContent = Boolean(conversationId || live || list.length);
 
     if (!hasContent) {
@@ -214,6 +232,17 @@ export default function MessageList({
 
     return (
         <div className="chat-message-wrap">
+            {(list.length > 0 || live) && (
+                <div className="chat-bypass-global">
+                    <BypassAsk
+                        triggerVariant="ghost"
+                        triggerLabel={t('chat.bypassGlobal', null, '旁路提问 / btw')}
+                        panelTitle={t('chat.bypassGlobalTitle', null, '旁路提问 · 任务总控')}
+                        getContext={buildGlobalContext}
+                        placeholder={t('chat.bypassGlobalPlaceholder', null, '随时问一个问题,主任务继续运行…')}
+                    />
+                </div>
+            )}
             <div className="chat-messages" ref={scrollRef} onScroll={handleScroll}>
                 <ErrorBanner error={error} onRetry={onRetry} />
                 {loading && (

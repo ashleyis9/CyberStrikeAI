@@ -5,6 +5,8 @@ import { MarkdownView, JsonViewer } from '../../components/ui';
 import { formatNumber } from '../../lib/format';
 import { useI18n } from '../../lib/i18n';
 import { prettyJson, truncateText } from './stream';
+import BypassAsk from './BypassAsk';
+import { blockToContext } from './bypassContext';
 
 const { Text } = Typography;
 
@@ -20,9 +22,15 @@ function ReasoningBlock({ block, defaultOpen }) {
     const text = block.text || '';
     if (!text.trim()) return null;
     const title = block.label === 'reasoning_chain' ? '🔗 推理过程' : '🤔 思考过程';
+    const header = (
+        <span className="chat-block-head">
+            <span className="chat-block-title">{title} · {text.length} 字符</span>
+            <BypassAsk stopBubble getContext={() => blockToContext(block)} />
+        </span>
+    );
     return (
         <Collapse className="chat-block-collapse" defaultActiveKey={defaultOpen ? ['1'] : []}>
-            <Collapse.Panel itemKey="1" header={<span className="chat-block-title">{title} · {text.length} 字符</span>}>
+            <Collapse.Panel itemKey="1" header={header}>
                 <pre className="chat-pre">{truncateText(text)}</pre>
             </Collapse.Panel>
         </Collapse>
@@ -43,6 +51,7 @@ function ToolBlock({ block, index, total }) {
                 {t('chat.callTool', { name, index, total }, `调用工具: ${name} (${index}/${total})`)}
             </span>
             <Tag size="small" color={meta.color} shape="circle">{meta.label}</Tag>
+            <BypassAsk stopBubble getContext={() => blockToContext(block)} />
         </span>
     );
     if (!hasBody) {
@@ -77,11 +86,14 @@ function NoteBlock({ block }) {
         <div className={`chat-note chat-note-${tone}`}>
             <div className="chat-note-head">
                 <span className="chat-note-title">{block.title}</span>
-                {block.data && (
-                    <button type="button" className="chat-link-btn" onClick={() => setOpen(!open)}>
-                        {open ? '收起 JSON' : '查看 JSON'}
-                    </button>
-                )}
+                <span className="chat-note-head-actions">
+                    {block.data && (
+                        <button type="button" className="chat-link-btn" onClick={() => setOpen(!open)}>
+                            {open ? '收起 JSON' : '查看 JSON'}
+                        </button>
+                    )}
+                    <BypassAsk getContext={() => blockToContext(block)} />
+                </span>
             </div>
             {block.message && <div className="chat-note-body">{block.message}</div>}
             {open && block.data && <JsonViewer value={block.data} collapsed={false} title="事件数据" />}
