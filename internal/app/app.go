@@ -22,6 +22,7 @@ import (
 	"cyberstrike-ai/enhanced/policy"
 	"cyberstrike-ai/enhanced/reflector"
 	"cyberstrike-ai/enhanced/sandbox"
+	"cyberstrike-ai/enhanced/subscription"
 	"cyberstrike-ai/enhanced/verifier"
 	"cyberstrike-ai/internal/agent"
 	"cyberstrike-ai/internal/agentruntime"
@@ -1179,6 +1180,9 @@ func setupRoutes(
 		app.aiRouter.RegisterRoutes(protected, app.config)
 		// enhanced 阶段九: 执行设备列表/备注名/选择接口
 		app.execRouter.RegisterRoutes(protected)
+		// enhanced「Claude 订阅号」内嵌登录模块外壳: 平台只调用用户已注册的登录入口并回填成渠道,
+		// 不实现任何登录/OAuth/凭据逻辑(那些全在用户自写的登录模块里; 未注册则前端回退为只手动填)。
+		subscription.New().RegisterRoutes(protected)
 		// enhanced 阶段四: 防卡死 / 沙箱 / 交付验收 的运行时接口
 		app.reflectorMgr.RegisterRoutes(protected)
 		app.sandboxEnv.RegisterRoutes(protected)

@@ -13,6 +13,10 @@ import (
 type AIChannelUpdate struct {
 	ChannelID           string  `json:"channel_id"`
 	MakeDefault         bool    `json:"make_default,omitempty"`
+	// Create 为 true 时允许新建一条当前不存在的通道(ID 规范化后不得与现有通道冲突)。
+	// 默认 false 时行为与历史一致:只编辑已存在的通道,找不到就报错。这是「添加渠道」入口
+	// (如 enhanced 的 Claude 订阅号/经桥)复用现有保存/校验/应用管线所需的最小接线钩子。
+	Create              bool    `json:"create,omitempty"`
 	Name                *string `json:"name,omitempty"`
 	Provider            *string `json:"provider,omitempty"`
 	BaseURL             *string `json:"base_url,omitempty"`
@@ -34,6 +38,22 @@ func (u AIChannelUpdate) merge(cfg *config.Config) (*config.AIConfig, error) {
 		id = ai.DefaultChannel
 	}
 	ch, ok := ai.Channels[id]
+	if !ok && u.Create {
+		// 新建通道:规范化 ID(与保存后其它通道同一套命名规则),确保非空且不与现有通道冲突。
+		nid := config.NormalizeAIChannelID(id)
+		if strings.TrimSpace(id) == "" || nid == "" {
+			return nil, fmt.Errorf("请填写通道 ID")
+		}
+		if ai.Channels == nil {
+			ai.Channels = map[string]config.AIChannelConfig{}
+		}
+		if _, exists := ai.Channels[nid]; exists {
+			return nil, fmt.Errorf("通道 %s 已存在，请换一个 ID 或直接编辑它", nid)
+		}
+		id = nid
+		ch = config.AIChannelConfig{Provider: "openai_compatible"}
+		ok = true
+	}
 	if !ok || id == "" {
 		return nil, fmt.Errorf("通道已不存在，请刷新配置后重试")
 	}
