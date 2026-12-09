@@ -43,6 +43,7 @@ func setupTestRouter() (*gin.Engine, *ExternalMCPHandler, string) {
 	api.GET("/external-mcp", handler.GetExternalMCPs)
 	api.GET("/external-mcp/stats", handler.GetExternalMCPStats)
 	api.GET("/external-mcp/:name", handler.GetExternalMCP)
+	api.POST("/external-mcp/import", handler.ImportExternalMCP)
 	api.PUT("/external-mcp/:name", handler.AddOrUpdateExternalMCP)
 	api.DELETE("/external-mcp/:name", handler.DeleteExternalMCP)
 	api.POST("/external-mcp/:name/start", handler.StartExternalMCP)

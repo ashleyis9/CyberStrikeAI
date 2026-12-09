@@ -1,7 +1,7 @@
 /** 外部 MCP 配置：列表、启停、JSON 表单新增/编辑、删除。 */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Banner, Button, Space, Tag, TextArea, Typography } from '@douyinfe/semi-ui';
-import { IconPlus, IconRefresh } from '@douyinfe/semi-icons';
+import { IconPlus, IconRefresh, IconUpload } from '@douyinfe/semi-icons';
 import {
     Drawer, SectionCard, ErrorBanner, CopyButton, toastSuccess, toastError, confirmAction
 } from '../../components/ui';
@@ -59,6 +59,11 @@ export default function ExternalMcpPanel({ canWrite, onChanged, refreshKey = 0 }
     const [json, setJson] = useState('');
     const [jsonError, setJsonError] = useState('');
     const [saving, setSaving] = useState(false);
+    const fileInputRef = useRef(null);
+    const [importing, setImporting] = useState(false);
+    const [importOpen, setImportOpen] = useState(false);
+    const [importResult, setImportResult] = useState(null);
+    const [importContent, setImportContent] = useState('');
 
     const servers = useMemo(() => {
         const raw = list.data?.servers || {};
@@ -171,14 +176,71 @@ export default function ExternalMcpPanel({ canWrite, onChanged, refreshKey = 0 }
         }
     }, [closeModal, editingName, json, onChanged, reload, t]);
 
+    const runImport = useCallback(async (content, overwrite) => {
+        setImporting(true);
+        try {
+            const res = await api.post('/external-mcp/import', { content, overwrite });
+            setImportResult(res);
+            setImportContent(content);
+            setImportOpen(true);
+            if ((res?.imported?.length || 0) > 0) {
+                toastSuccess(res.message || '导入完成');
+                reload();
+                onChanged?.();
+            }
+        } catch (error) {
+            toastError(error, t('mcp.importFailed', null, '导入失败'));
+        } finally {
+            setImporting(false);
+        }
+    }, [onChanged, reload, t]);
+
+    const onPickFile = useCallback(() => {
+        if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+            fileInputRef.current.click();
+        }
+    }, []);
+
+    const onFileChange = useCallback(async event => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        if (file.size > 1024 * 1024) {
+            toastError(null, t('mcp.importTooLarge', null, '文件过大（上限 1 MB）'));
+            return;
+        }
+        try {
+            const text = await file.text();
+            await runImport(text, false);
+        } catch (error) {
+            toastError(error, t('mcp.importReadFailed', null, '读取文件失败'));
+        }
+    }, [runImport, t]);
+
+    const closeImport = useCallback(() => {
+        setImportOpen(false);
+        setImportResult(null);
+        setImportContent('');
+    }, []);
+
     const extra = (
         <Space spacing={8}>
             <Button size="small" icon={<IconRefresh />} theme="borderless" onClick={() => reload()} loading={list.loading}>
                 {t('common.refresh', null, '刷新')}
             </Button>
+            <Button size="small" icon={<IconUpload />} disabled={!canWrite} loading={importing} onClick={onPickFile}>
+                {t('mcp.importFromFile', null, '从文件导入')}
+            </Button>
             <Button size="small" icon={<IconPlus />} disabled={!canWrite} onClick={openAdd}>
                 {t('mcp.addExternalMCP', null, '添加外部MCP')}
             </Button>
+            <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json,.txt"
+                style={{ display: 'none' }}
+                onChange={onFileChange}
+            />
         </Space>
     );
 
@@ -315,6 +377,72 @@ export default function ExternalMcpPanel({ canWrite, onChanged, refreshKey = 0 }
                     />
                     {jsonError && <div className="mcp-management-form-error">{jsonError}</div>}
                 </div>
+            </Drawer>
+
+            <Drawer
+                title={t('mcp.importResultTitle', null, '导入结果')}
+                visible={importOpen}
+                onCancel={closeImport}
+                onOk={closeImport}
+                width={620}
+                okText={t('common.done', null, '完成')}
+                cancelText={t('common.close', null, '关闭')}
+            >
+                {importResult && (
+                    <div className="mcp-management-form">
+                        <Banner
+                            type={(importResult.failed?.length || importResult.skipped?.length) ? 'warning' : 'success'}
+                            description={importResult.message}
+                        />
+                        <Text type="tertiary" style={{ display: 'block', margin: '8px 0' }}>
+                            内置工具编译在程序内，无法从文件导入；本功能只登记外部 MCP。导入项默认停用，确认无误后在上方列表里手动「启动」才会连接/拉起进程。
+                        </Text>
+                        {(importResult.imported?.length || 0) > 0 && (
+                            <div className="mcp-management-mcp-meta">
+                                <div><span className="mcp-management-meta-label">成功导入</span>
+                                    <span>{importResult.imported.join('、')}</span></div>
+                            </div>
+                        )}
+                        {(importResult.skipped?.length || 0) > 0 && (
+                            <div className="mcp-management-mcp-meta">
+                                {importResult.skipped.map(item => (
+                                    <div key={`skip-${item.name}`}>
+                                        <span className="mcp-management-meta-label">跳过 {item.name}</span>
+                                        <span>{item.reason}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        {(importResult.failed?.length || 0) > 0 && (
+                            <div className="mcp-management-mcp-meta">
+                                {importResult.failed.map(item => (
+                                    <div key={`fail-${item.name}`}>
+                                        <span className="mcp-management-meta-label">失败 {item.name}</span>
+                                        <span className="mcp-management-mono">{item.reason}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        {(importResult.conflicts?.length || 0) > 0 && (
+                            <div style={{ marginTop: 12 }}>
+                                <Banner
+                                    type="info"
+                                    description={`${importResult.conflicts.length} 个同名已存在：${importResult.conflicts.join('、')}。覆盖会用文件里的配置替换现有配置（保留原启用状态）。`}
+                                />
+                                <Button
+                                    size="small"
+                                    type="warning"
+                                    style={{ marginTop: 8 }}
+                                    loading={importing}
+                                    disabled={!canWrite}
+                                    onClick={() => runImport(importContent, true)}
+                                >
+                                    覆盖同名并重新导入
+                                </Button>
+                            </div>
+                        )}
+                    </div>
+                )}
             </Drawer>
         </SectionCard>
     );
