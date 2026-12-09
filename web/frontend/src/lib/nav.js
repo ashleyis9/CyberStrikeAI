@@ -15,7 +15,8 @@ export const NAV_TREE = [
         anyPermission: ['hitl:read', 'config:read'],
         children: [
             { id: 'hitl', i18n: 'nav.hitl', fallback: '人机协同', permission: 'hitl:read' },
-            { id: 'tool-guard', i18n: 'nav.toolGuard', fallback: '调用拦截', permission: 'config:read' }
+            { id: 'tool-guard', i18n: 'nav.toolGuard', fallback: '调用拦截', permission: 'config:read' },
+            { id: 'runtime-guards', i18n: 'nav.runtimeGuards', fallback: '运行时护栏', permission: 'config:read' }
         ]
     },
     { id: 'projects', i18n: 'nav.projects', fallback: '项目管理', icon: IconBriefcase },
