@@ -1442,6 +1442,16 @@ func setupRoutes(
 				}
 				app.knowledgeHandler.ScanKnowledgeBase(c)
 			})
+			knowledgeRoutes.POST("/import", func(c *gin.Context) {
+				if app.knowledgeHandler == nil {
+					c.JSON(http.StatusOK, gin.H{
+						"enabled": false,
+						"error":   "知识库功能未启用，请前往系统设置启用知识检索功能",
+					})
+					return
+				}
+				app.knowledgeHandler.ImportKnowledge(c)
+			})
 			knowledgeRoutes.GET("/retrieval-logs", func(c *gin.Context) {
 				if app.knowledgeHandler == nil {
 					c.JSON(http.StatusOK, gin.H{
