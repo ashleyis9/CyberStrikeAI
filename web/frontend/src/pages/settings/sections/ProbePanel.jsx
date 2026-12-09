@@ -6,9 +6,10 @@ import { Banner, Button, Collapse, Input, Select, Space, Tag, Typography } from 
 import { api } from '../../../lib/http';
 import { useT } from '../../../lib/i18n';
 import { modelChannelOptions, selectedModelChannelName } from '../../../lib/model-channel';
-import { ErrorBanner, KeyValueList, SectionCard, toastSuccess } from '../../../components/ui';
+import { ErrorBanner, KeyValueList, SectionCard, confirmAction, toastSuccess } from '../../../components/ui';
 import { Hint } from './common';
 import SubscriptionChannelModal from './SubscriptionChannelModal';
+import ChannelCreateModal from './ChannelCreateModal';
 
 const { Text } = Typography;
 
@@ -228,6 +229,7 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
     const [saveError, setSaveError] = useState(null);
     const [applyPending, setApplyPending] = useState(false);
     const [addSubscriptionOpen, setAddSubscriptionOpen] = useState(false);
+    const [createOpen, setCreateOpen] = useState(false);
     const locked = !canWrite || saving || busy === 'image' || busy === 'list';
     const channelOptions = legacy
         ? [{ value: MAIN_CHANNEL, label: t('settingsProbe.mainChannel', null, '主模型通道') }]
@@ -330,6 +332,39 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
         }
     };
 
+    const handleCreated = async newId => {
+        setCreateOpen(false);
+        setSaveError(null);
+        setSelectedId(newId);
+        setState(EMPTY_PROBE);
+        await reloadConfig({ silent: true });
+    };
+
+    const removeChannel = () => {
+        if (locked || !!busy || legacy || channelIds.length <= 1) return;
+        confirmAction({
+            title: t('settingsProbe.deleteConfirm', { id: baseline.name || channelId }, `删除通道「${baseline.name || channelId}」？`),
+            content: t('settingsProbe.deleteConfirmHint', null, '该通道配置将被移除。删除当前默认通道时会自动改用其它通道作为默认。'),
+            okText: t('settingsProbe.deleteOk', null, '删除'),
+            onOk: async () => {
+                setSaving(true);
+                setSaveError(null);
+                try {
+                    await api.put('/config', { ai_channel: { delete: true, channel_id: channelId } });
+                    clearDraft();
+                    setSelectedId('');
+                    setState(EMPTY_PROBE);
+                    await apply(t('settingsProbe.deleteDone', null, '通道已删除'));
+                    await reloadConfig({ silent: true });
+                } catch (error) {
+                    setSaveError(error);
+                } finally {
+                    setSaving(false);
+                }
+            }
+        });
+    };
+
     const run = async (key, path, body) => {
         if (locked || busy) return;
         setBusy(key);
@@ -424,6 +459,14 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
                     <Button disabled={saving || !!busy} onClick={() => setAddSubscriptionOpen(true)}>
                         {t('subChannel.add', null, '添加 Claude 订阅号')}
                     </Button>
+                    <Button disabled={saving || !!busy} onClick={() => setCreateOpen(true)}>
+                        {t('settingsProbe.createChannel', null, '新建通道')}
+                    </Button>
+                    {!legacy && channelIds.length > 1 && (
+                        <Button type="danger" disabled={saving || !!busy} onClick={removeChannel}>
+                            {t('settingsProbe.deleteChannel', null, '删除通道')}
+                        </Button>
+                    )}
                     {dirty && (
                         <Button disabled={saving || !!busy} onClick={discardDraft}>
                             {t('toolGuard.reset', null, '撤销修改')}
@@ -641,6 +684,11 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
                     await reloadConfig({ silent: true });
                     selectChannel(newId);
                 }}
+            <ChannelCreateModal
+                visible={createOpen}
+                existingIds={legacy ? [] : channelIds}
+                onCancel={() => setCreateOpen(false)}
+                onCreated={handleCreated}
             />
         </SectionCard>
     );
