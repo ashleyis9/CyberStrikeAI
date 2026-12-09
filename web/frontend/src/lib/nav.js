@@ -79,6 +79,7 @@ export const NAV_TREE = [
         ]
     },
     { id: 'platform-rbac', i18n: 'nav.platformRbac', fallback: '平台权限', icon: IconLock },
+    { id: 'ai-router', i18n: 'nav.aiRouter', fallback: '模型择优路由', icon: IconBranch },
     { id: 'settings', i18n: 'nav.settings', fallback: '系统设置', icon: IconSetting },
     { id: 'api-docs', i18n: 'apiDocs.title', fallback: 'API 文档', icon: IconArticle }
 ];
@@ -87,7 +88,7 @@ export const NAV_SECTIONS = [
     { id: 'workspace', i18n: 'nav.groupWorkspace', fallback: '工作台', pages: ['dashboard', 'chat', 'security'] },
     { id: 'operations', i18n: 'nav.groupOperations', fallback: '安全作业', pages: ['projects', 'assets', 'vulnerabilities', 'tasks', 'workflows', 'webshell', 'c2', 'chat-files'] },
     { id: 'capabilities', i18n: 'nav.groupCapabilities', fallback: '能力中心', pages: ['mcp', 'knowledge', 'skills', 'agents', 'roles'] },
-    { id: 'platform', i18n: 'nav.groupPlatform', fallback: '平台管理', pages: ['platform-rbac', 'settings', 'api-docs'] }
+    { id: 'platform', i18n: 'nav.groupPlatform', fallback: '平台管理', pages: ['platform-rbac', 'ai-router', 'settings', 'api-docs'] }
 ];
 
 /** 扁平页签列表，用于标题解析和导航高亮。 */

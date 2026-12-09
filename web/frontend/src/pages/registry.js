@@ -31,6 +31,7 @@ export const PAGES = {
     'agents-management': lazy(() => import('./agents-management')),
     'roles-management': lazy(() => import('./roles-management')),
     'platform-rbac': lazy(() => import('./platform-rbac')),
+    'ai-router': lazy(() => import('./ai-router')),
     settings: lazy(() => import('./settings')),
     'api-docs': lazy(() => import('./api-docs'))
 };
