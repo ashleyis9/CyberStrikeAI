@@ -15,13 +15,13 @@ import (
 // an existing channel. Neither may be combined with the other.
 type AIChannelUpdate struct {
 	ChannelID           string  `json:"channel_id"`
+	// Create 为 true 时允许新建一条当前不存在的通道(ID 规范化后不得与现有通道冲突)。
+	// 默认 false 时行为与历史一致:只编辑已存在的通道,找不到就报错。既供「新建/删除通道」
+	// 管理 UI 使用,也是「添加渠道」入口(如 enhanced 的 Claude 订阅号/经桥)复用现有
+	// 保存/校验/应用管线所需的最小接线钩子。
 	Create              bool    `json:"create,omitempty"`
 	Delete              bool    `json:"delete,omitempty"`
 	MakeDefault         bool    `json:"make_default,omitempty"`
-	// Create 为 true 时允许新建一条当前不存在的通道(ID 规范化后不得与现有通道冲突)。
-	// 默认 false 时行为与历史一致:只编辑已存在的通道,找不到就报错。这是「添加渠道」入口
-	// (如 enhanced 的 Claude 订阅号/经桥)复用现有保存/校验/应用管线所需的最小接线钩子。
-	Create              bool    `json:"create,omitempty"`
 	Name                *string `json:"name,omitempty"`
 	Provider            *string `json:"provider,omitempty"`
 	BaseURL             *string `json:"base_url,omitempty"`

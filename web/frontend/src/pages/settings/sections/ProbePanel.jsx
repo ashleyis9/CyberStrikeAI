@@ -684,6 +684,7 @@ export default function ProbePanel({ config, canWrite, reloadConfig }) {
                     await reloadConfig({ silent: true });
                     selectChannel(newId);
                 }}
+            />
             <ChannelCreateModal
                 visible={createOpen}
                 existingIds={legacy ? [] : channelIds}
