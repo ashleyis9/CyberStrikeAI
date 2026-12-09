@@ -2,8 +2,9 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Dropdown, Input, RadioGroup, Select, SideSheet, Slider, Spin, TextArea, Typography } from '@douyinfe/semi-ui';
 import { IconBolt, IconChevronRight, IconUndo } from '@douyinfe/semi-icons';
 import { useResource } from '../../components/hooks';
-import { ErrorBanner, toastError } from '../../components/ui';
+import { ErrorBanner, toastError, toastSuccess, toastWarning } from '../../components/ui';
 import { api } from '../../lib/http';
+import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
 import { modelChannelName, modelChannelOptions, selectedModelChannelName } from '../../lib/model-channel';
 import { REASONING_EFFORTS, REASONING_MODES, reasoningSummary } from './useModelPreferences';
@@ -88,12 +89,16 @@ function SettingSelect({ label, ...props }) {
 function ExecDeviceSettings({ disabled, conversationId }) {
     const t = useT();
     const labelId = useId();
+    const { hasPermission } = useAuth();
+    const canTrust = hasPermission('chat:write');
     // 有 conversationId 就按会话查/设执行设备(每个对话独立, 不互相覆盖); 新对话/无 id 时走全局。
     const convQuery = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : '';
     const devices = useResource(() => api.get(`/enhanced/exec/devices${convQuery}`), [conversationId]);
     const [editing, setEditing] = useState(false);
     const [name, setName] = useState('');
     const [labels, setLabels] = useState('');
+    const [trustBusy, setTrustBusy] = useState('');
+    const [trustTtl, setTrustTtl] = useState(0);
     const list = devices.data?.devices || [];
     const active = devices.data?.active || 'auto';
     const perConversation = Boolean(conversationId);
@@ -136,6 +141,38 @@ function ExecDeviceSettings({ disabled, conversationId }) {
             await devices.reload({ silent: true });
         } catch (e) { toastError(e); }
     };
+    // 阶段十收尾: 把对话框里的 `@<编号> trust_on/off` 指令也做成面板上的按钮(作用域仍是全局 per-node)。
+    const toggleTrust = async (device, action) => {
+        if (!canTrust) { toastWarning(t('chat.trustNoPerm', null, '没有权限切换执行节点权限')); return; }
+        setTrustBusy(device);
+        try {
+            const resp = await api.post('/enhanced/exec/trust', {
+                device,
+                action,
+                ttl_seconds: action === 'on' ? (Number(trustTtl) || 0) : 0,
+                conversation_id: conversationId || ''
+            });
+            const r = resp?.result || {};
+            if (action === 'on') {
+                let msg = t('chat.trustOnOk2', null, `✅ 节点 ${device} 已进入全权限模式`);
+                if (r.expires_at) msg += ' · ' + t('chat.trustUntil', null, '到期') + ' ' + new Date(r.expires_at).toLocaleTimeString();
+                toastSuccess(msg);
+            } else {
+                toastSuccess(t('chat.trustOffOk2', null, `🔒 节点 ${device} 已回落锁死`));
+            }
+            await devices.reload({ silent: true });
+        } catch (e) {
+            toastError(e, t('chat.trustFailed', null, `切换节点 ${device} 权限失败`));
+        } finally {
+            setTrustBusy('');
+        }
+    };
+    const TTL_OPTIONS = [
+        { value: 0, label: t('chat.trustTtlNone', null, '不限时长') },
+        { value: 1800, label: '30m' },
+        { value: 3600, label: '1h' },
+        { value: 7200, label: '2h' }
+    ];
     return (
         <div className="chat-exec-device">
             <span id={labelId} hidden>{t('chat.execDeviceLabel', null, '执行设备')}</span>
@@ -182,10 +219,48 @@ function ExecDeviceSettings({ disabled, conversationId }) {
                                     : ''}
                                 {d.trusted && d.trust_actor ? ' · ' + t('chat.trustBy', null, '由') + ' ' + d.trust_actor : ''}
                             </span>
+                            {d.trust_eligible !== false && (
+                                <span className="chat-exec-trust-actions">
+                                    {d.trusted ? (
+                                        <Button
+                                            size="small"
+                                            theme="borderless"
+                                            type="danger"
+                                            loading={trustBusy === d.id}
+                                            disabled={disabled || !canTrust}
+                                            onClick={() => toggleTrust(d.id, 'off')}
+                                        >
+                                            {t('chat.trustLockBtn', null, '锁死')}
+                                        </Button>
+                                    ) : (
+                                        <>
+                                            <Select
+                                                size="small"
+                                                value={trustTtl}
+                                                optionList={TTL_OPTIONS}
+                                                onChange={setTrustTtl}
+                                                disabled={disabled || !canTrust}
+                                                dropdownMatchSelectWidth={false}
+                                                style={{ width: 96 }}
+                                            />
+                                            <Button
+                                                size="small"
+                                                theme="solid"
+                                                type="warning"
+                                                loading={trustBusy === d.id}
+                                                disabled={disabled || !canTrust}
+                                                onClick={() => toggleTrust(d.id, 'on')}
+                                            >
+                                                {t('chat.trustFullBtn', null, '开全权限')}
+                                            </Button>
+                                        </>
+                                    )}
+                                </span>
+                            )}
                         </div>
                     ))}
                     <div className="chat-exec-trust-hint">
-                        {t('chat.trustHint', null, '在对话框输入 @<节点编号> trust_on 开启全权限、trust_off 回落锁死（可加时长，如 trust_on 30m）。仅你本人可切，节点被黑也无法自提权，VPS 不受影响。')}
+                        {t('chat.trustHint2', null, '点按钮切换全权限/锁死，或在对话框输入 @<节点编号> trust_on / trust_off（可加时长）。仅你本人可切，节点被黑也无法自提权，VPS 不受影响。')}
                     </div>
                 </div>
             )}

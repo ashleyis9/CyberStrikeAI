@@ -646,6 +646,12 @@
 }
 .chat-exec-trust-badge { flex: none; }
 .chat-exec-trust-state { flex: 1; }
+.chat-exec-trust-actions {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
 .chat-exec-trust-hint {
     margin-top: 6px;
     font-size: 11px;
