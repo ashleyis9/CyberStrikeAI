@@ -361,15 +361,31 @@
     line-height: 1.45;
 }
 .chat-role-icon { font-size: 14px; line-height: 1; }
-.chat-mode-option { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.chat-mode-option-description {
-    display: block;
-    margin-top: 2px;
-    color: var(--semi-color-text-2);
-    font-size: 12px;
-    font-weight: normal;
-    line-height: 1.5;
+.chat-mode-option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
+.chat-mode-option-title { min-width: 0; }
+.chat-mode-option-help {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    margin-left: auto;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    color: var(--semi-color-text-2);
+    cursor: help;
+    outline: none;
+}
+.chat-mode-option-help:hover,
+.chat-mode-option-help:focus-visible { color: var(--semi-color-primary); }
+.chat-mode-option-help:focus-visible { box-shadow: 0 0 0 2px var(--semi-color-primary-light-default); }
 .chat-composer-project,
 .chat-composer-role { max-width: min(220px, 100%); }
 .chat-composer-box {
