@@ -10,10 +10,11 @@ import PendingPanel from './pending-panel';
 import LogsPanel from './logs-panel';
 import WhitelistPanel from './whitelist-panel';
 import StrategyPanel from './strategy-panel';
+import SwitchesPanel from './switches-panel';
 import './page.css';
 
 const { Text } = Typography;
-const TAB_KEYS = ['pending', 'logs', 'whitelist', 'strategy'];
+const TAB_KEYS = ['pending', 'logs', 'whitelist', 'strategy', 'switches'];
 
 export default function HitlPage() {
     const t = useT();
@@ -119,6 +120,11 @@ export default function HitlPage() {
                                 refreshKey={refreshKey}
                                 initialConversationId={convId}
                             />
+                        )}
+                    </Tabs.TabPane>
+                    <Tabs.TabPane itemKey="switches" tab={t('hitl.tabSwitches', null, '档位与作用域')}>
+                        {tab === 'switches' && (
+                            <SwitchesPanel canWrite={canWrite} refreshKey={refreshKey} />
                         )}
                     </Tabs.TabPane>
                 </Tabs>
