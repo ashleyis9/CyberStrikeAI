@@ -6,6 +6,7 @@ export const PAGES = {
     chat: lazy(() => import('./chat')),
     hitl: lazy(() => import('./hitl')),
     'tool-guard': lazy(() => import('./tool-guard')),
+    'runtime-guards': lazy(() => import('./runtime-guards')),
     projects: lazy(() => import('./projects')),
     'asset-overview': lazy(() => import('./asset-overview')),
     'asset-library': lazy(() => import('./asset-library')),
