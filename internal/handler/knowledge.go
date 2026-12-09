@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -440,6 +441,110 @@ func (h *KnowledgeHandler) ScanKnowledgeBase(c *gin.Context) {
 		"message":        fmt.Sprintf("扫描完成，开始索引 %d 个新添加或更新的知识项", len(itemsToIndex)),
 		"items_to_index": len(itemsToIndex),
 	})
+}
+
+// ImportKnowledge 批量导入知识：接收 multipart 上传的 .md / .zip，
+// 按子目录名自动归类写入 base_path，然后增量扫描 + 索引。
+func (h *KnowledgeHandler) ImportKnowledge(c *gin.Context) {
+	// 限制请求体，叠加导入器内部的字节/条目限额。
+	const maxUploadBytes = 64 << 20 // 64 MiB
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBytes)
+	if err := c.Request.ParseMultipartForm(32 << 20); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "解析上传失败: " + err.Error()})
+		return
+	}
+
+	form := c.Request.MultipartForm
+	if form == nil || len(form.File["files"]) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "未收到任何文件（字段名应为 files）"})
+		return
+	}
+
+	overwrite := strings.EqualFold(strings.TrimSpace(c.PostForm("overwrite")), "true")
+	defaultCategory := strings.TrimSpace(c.PostForm("category"))
+
+	var inputs []knowledge.ImportInput
+	for _, fh := range form.File["files"] {
+		f, err := fh.Open()
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("读取文件 %s 失败: %v", fh.Filename, err)})
+			return
+		}
+		data, err := io.ReadAll(f)
+		f.Close()
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("读取文件 %s 失败: %v", fh.Filename, err)})
+			return
+		}
+		inputs = append(inputs, knowledge.ImportInput{Name: fh.Filename, Data: data})
+	}
+
+	summary, err := h.manager.ImportFiles(inputs, knowledge.ImportOptions{
+		DefaultCategory: defaultCategory,
+		Overwrite:       overwrite,
+	})
+	if err != nil {
+		h.logger.Error("批量导入知识失败", zap.Error(err))
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// 只有真正写入磁盘才需要扫描 + 索引。
+	indexed := 0
+	if summary.Changed {
+		itemsToIndex, scanErr := h.manager.ScanKnowledgeBase()
+		if scanErr != nil {
+			h.logger.Error("导入后扫描知识库失败", zap.Error(scanErr))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "文件已写入，但扫描入库失败: " + scanErr.Error()})
+			return
+		}
+		indexed = len(itemsToIndex)
+		if indexed > 0 {
+			h.indexItemsAsync(itemsToIndex)
+		}
+	}
+
+	if h.audit != nil {
+		h.audit.RecordOK(c, "knowledge", "import", fmt.Sprintf("批量导入知识 %d 项", summary.Created+summary.Overwritten), "knowledge", "", nil)
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message":        fmt.Sprintf("导入完成：新增 %d、覆盖 %d、跳过 %d、失败 %d；排队索引 %d 项", summary.Created, summary.Overwritten, summary.Skipped, summary.Failed, indexed),
+		"summary":        summary,
+		"items_to_index": indexed,
+	})
+}
+
+// indexItemsAsync 后台增量索引给定知识项（连续失败 2 次则中止）。
+func (h *KnowledgeHandler) indexItemsAsync(itemsToIndex []string) {
+	go func() {
+		ctx := context.Background()
+		h.logger.Info("开始增量索引", zap.Int("count", len(itemsToIndex)))
+		failedCount := 0
+		consecutiveFailures := 0
+		for i, itemID := range itemsToIndex {
+			if err := h.indexer.IndexItem(ctx, itemID); err != nil {
+				failedCount++
+				consecutiveFailures++
+				if consecutiveFailures == 1 {
+					h.logger.Warn("索引知识项失败", zap.String("itemId", itemID), zap.Error(err))
+				}
+				if consecutiveFailures >= 2 {
+					h.logger.Error("连续索引失败次数过多，立即停止增量索引",
+						zap.Int("consecutiveFailures", consecutiveFailures),
+						zap.Int("processedItems", i+1),
+						zap.Int("totalItems", len(itemsToIndex)))
+					break
+				}
+				continue
+			}
+			consecutiveFailures = 0
+			if (i+1)%10 == 0 || i+1 == len(itemsToIndex) {
+				h.logger.Info("索引进度", zap.Int("current", i+1), zap.Int("total", len(itemsToIndex)), zap.Int("failed", failedCount))
+			}
+		}
+		h.logger.Info("增量索引完成", zap.Int("totalItems", len(itemsToIndex)), zap.Int("failedCount", failedCount))
+	}()
 }
 
 // GetRetrievalLogs 获取检索日志

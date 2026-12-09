@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Button, Form, Input, Select, Space, Tag, TextArea, Typography } from '@douyinfe/semi-ui';
-import { IconDelete, IconEdit, IconPlus, IconRefresh, IconSearch } from '@douyinfe/semi-icons';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button, Form, Input, Select, Space, Switch, Tag, TextArea, Typography } from '@douyinfe/semi-ui';
+import { IconDelete, IconEdit, IconPlus, IconRefresh, IconSearch, IconUpload } from '@douyinfe/semi-icons';
 import { api } from '../../lib/http';
 import { useAuth } from '../../lib/auth';
 import { useT } from '../../lib/i18n';
@@ -23,6 +23,14 @@ export default function KnowledgeManagementPage() {
     const [saving, setSaving] = useState(false);
     const [searchOpen, setSearchOpen] = useState(false);
     const [searchResult, setSearchResult] = useState(null);
+    const [importOpen, setImportOpen] = useState(false);
+    const [importing, setImporting] = useState(false);
+    const [importCategory, setImportCategory] = useState('');
+    const [importOverwrite, setImportOverwrite] = useState(false);
+    const [importResult, setImportResult] = useState(null);
+    const fileInputRef = useRef(null);
+    const dirInputRef = useRef(null);
+    const [picked, setPicked] = useState([]);
 
     const list = useResource(
         () => api.get('/knowledge/items', { category: category || undefined, search: keyword || undefined, limit: pageSize, offset: (page - 1) * pageSize }),
@@ -83,6 +91,56 @@ export default function KnowledgeManagementPage() {
         }
     };
 
+    const addPicked = (fileList, fromDir) => {
+        const next = [];
+        for (const file of Array.from(fileList || [])) {
+            let name = file.name;
+            if (fromDir && file.webkitRelativePath) {
+                // 选中的文件夹视为知识库根：去掉顶层目录名，使其下一层目录成为分类。
+                const parts = file.webkitRelativePath.split('/');
+                name = parts.length > 1 ? parts.slice(1).join('/') : file.name;
+            }
+            const lower = name.toLowerCase();
+            if (!lower.endsWith('.md') && !lower.endsWith('.zip')) continue;
+            next.push({ file, name });
+        }
+        setPicked(current => [...current, ...next]);
+    };
+
+    const resetImport = () => {
+        setImportOpen(false);
+        setImporting(false);
+        setPicked([]);
+        setImportResult(null);
+        setImportCategory('');
+        setImportOverwrite(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        if (dirInputRef.current) dirInputRef.current.value = '';
+    };
+
+    const runImport = async () => {
+        if (importing) return;
+        if (picked.length === 0) {
+            toastError(new Error('请先选择 .md 文件、文件夹或 zip'), '未选择文件');
+            return;
+        }
+        setImporting(true);
+        try {
+            const fd = new FormData();
+            for (const { file, name } of picked) fd.append('files', file, name);
+            if (importCategory.trim()) fd.append('category', importCategory.trim());
+            fd.append('overwrite', importOverwrite ? 'true' : 'false');
+            const res = await api.post('/knowledge/import', fd, { timeout: 180000 });
+            setImportResult(res?.summary || res);
+            toastSuccess(res?.message || '导入完成');
+            refreshAll();
+        } catch (error) {
+            toastError(error, '批量导入失败');
+        } finally {
+            setImporting(false);
+        }
+    };
+
     const runSearch = async query => {
         try {
             setSearchResult(await api.post('/knowledge/search', { query, topK: 5 }));
@@ -116,6 +174,7 @@ export default function KnowledgeManagementPage() {
                         <Button icon={<IconRefresh />} onClick={refreshAll}>刷新</Button>
                         {canWrite && !disabled && <Button onClick={() => buildIndex(false)}>构建索引</Button>}
                         {canWrite && !disabled && <Button onClick={() => buildIndex(true)}>全量重建</Button>}
+                        {canWrite && !disabled && <Button icon={<IconUpload />} onClick={() => setImportOpen(true)}>批量导入</Button>}
                         {canWrite && !disabled && <Button theme="solid" type="primary" icon={<IconPlus />} onClick={() => setEditor({ item: null, form: {} })}>新增知识</Button>}
                     </Space>
                 )}
@@ -192,6 +251,91 @@ export default function KnowledgeManagementPage() {
                         <MarkdownView content={detail.content || '（内容需要打开原文查看）'} />
                     </div>
                 )}
+            </Drawer>
+
+            <Drawer
+                title="批量导入知识"
+                visible={importOpen}
+                onCancel={resetImport}
+                onOk={runImport}
+                confirmLoading={importing}
+                okText="开始导入"
+                width={720}
+            >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    <Typography.Paragraph type="tertiary" style={{ margin: 0 }}>
+                        支持多选 <Text code>.md</Text> 文件、整个文件夹，或 <Text code>.zip</Text>。自动归类规则：
+                        <strong>子目录名 = 分类</strong>（如 <Text code>SQL注入/报错注入.md</Text> → 分类“SQL注入”）；
+                        选文件夹时，所选文件夹视为知识库根、其下一层子目录即分类；没有子目录的文件用下方默认分类。
+                        导入后会自动扫描入库并排队建索引。
+                    </Typography.Paragraph>
+
+                    <Space>
+                        <Button icon={<IconUpload />} onClick={() => fileInputRef.current?.click()}>选择文件(.md/.zip)</Button>
+                        <Button icon={<IconUpload />} onClick={() => dirInputRef.current?.click()}>选择文件夹</Button>
+                    </Space>
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        multiple
+                        accept=".md,.zip"
+                        style={{ display: 'none' }}
+                        onChange={e => addPicked(e.target.files, false)}
+                    />
+                    <input
+                        ref={dirInputRef}
+                        type="file"
+                        webkitdirectory=""
+                        directory=""
+                        multiple
+                        style={{ display: 'none' }}
+                        onChange={e => addPicked(e.target.files, true)}
+                    />
+
+                    {picked.length > 0 && (
+                        <div style={{ border: '1px solid var(--semi-color-border)', borderRadius: 8, padding: 10 }}>
+                            <Space style={{ justifyContent: 'space-between', width: '100%' }}>
+                                <Text strong>已选 {picked.length} 个文件</Text>
+                                <Button size="small" theme="borderless" type="danger" onClick={() => setPicked([])}>清空</Button>
+                            </Space>
+                            <div style={{ maxHeight: 160, overflowY: 'auto', marginTop: 8 }}>
+                                {picked.slice(0, 200).map((p, i) => (
+                                    <div key={i} style={{ fontSize: 12, color: 'var(--semi-color-text-1)' }}>{p.name}</div>
+                                ))}
+                                {picked.length > 200 && <Text type="tertiary" style={{ fontSize: 12 }}>…等共 {picked.length} 个</Text>}
+                            </div>
+                        </div>
+                    )}
+
+                    <div>
+                        <Text>默认分类（无子目录的文件归到这里，留空则“未分类”）</Text>
+                        <Input value={importCategory} onChange={setImportCategory} placeholder="未分类" style={{ marginTop: 6 }} />
+                    </div>
+                    <Space>
+                        <Switch checked={importOverwrite} onChange={setImportOverwrite} />
+                        <Text>覆盖同名文件（默认关：遇到同名跳过）</Text>
+                    </Space>
+
+                    {importResult && (
+                        <div style={{ border: '1px solid var(--semi-color-border)', borderRadius: 8, padding: 12 }}>
+                            <Space wrap>
+                                <Tag color="green">新增 {importResult.created ?? 0}</Tag>
+                                <Tag color="blue">覆盖 {importResult.overwritten ?? 0}</Tag>
+                                <Tag color="grey">跳过 {importResult.skipped ?? 0}</Tag>
+                                <Tag color="red">失败 {importResult.failed ?? 0}</Tag>
+                            </Space>
+                            <div style={{ maxHeight: 220, overflowY: 'auto', marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                {(importResult.results || []).map((r, i) => (
+                                    <div key={i} style={{ fontSize: 12 }}>
+                                        <Tag size="small" color={r.status === 'failed' ? 'red' : r.status === 'skipped' ? 'grey' : 'green'}>{r.status}</Tag>
+                                        <Text style={{ marginLeft: 6 }}>{r.category ? `[${r.category}] ` : ''}{r.title || r.source}</Text>
+                                        {r.message && <Text type="tertiary" style={{ marginLeft: 6 }}>— {r.message}</Text>}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                </div>
             </Drawer>
 
             <Drawer title="知识检索测试" visible={searchOpen} onCancel={() => { setSearchOpen(false); setSearchResult(null); }} footer={null} width={720}>
