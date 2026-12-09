@@ -3,6 +3,7 @@ package handler
 import (
 	"fmt"
 	"maps"
+	"sort"
 	"strings"
 
 	"cyberstrike-ai/internal/config"
@@ -10,8 +11,12 @@ import (
 
 // AIChannelUpdate edits an existing channel without replacing the channel map.
 // An empty ID selects the legacy openai configuration when there are no channels.
+// Create adds a brand-new channel (the ID must not already exist); Delete removes
+// an existing channel. Neither may be combined with the other.
 type AIChannelUpdate struct {
 	ChannelID           string  `json:"channel_id"`
+	Create              bool    `json:"create,omitempty"`
+	Delete              bool    `json:"delete,omitempty"`
 	MakeDefault         bool    `json:"make_default,omitempty"`
 	Name                *string `json:"name,omitempty"`
 	Provider            *string `json:"provider,omitempty"`
@@ -26,9 +31,63 @@ type AIChannelUpdate struct {
 }
 
 func (u AIChannelUpdate) merge(cfg *config.Config) (*config.AIConfig, error) {
+	if u.Create && u.Delete {
+		return nil, fmt.Errorf("不能同时新建与删除通道")
+	}
 	ai := cfg.AI
 	ai.Channels = maps.Clone(ai.Channels)
+	if ai.Channels == nil {
+		ai.Channels = make(map[string]config.AIChannelConfig)
+	}
+
+	// 删除通道：移除指定通道；不允许删到空，删默认通道则自动把默认指到剩余通道。
+	if u.Delete {
+		id := strings.TrimSpace(u.ChannelID)
+		if _, ok := ai.Channels[id]; !ok {
+			if norm := config.NormalizeAIChannelID(id); norm != id {
+				if _, ok2 := ai.Channels[norm]; ok2 {
+					id = norm
+				}
+			}
+		}
+		if id == "" {
+			return nil, fmt.Errorf("请指定要删除的通道")
+		}
+		if _, ok := ai.Channels[id]; !ok {
+			return nil, fmt.Errorf("通道已不存在，请刷新配置后重试")
+		}
+		if len(ai.Channels) <= 1 {
+			return nil, fmt.Errorf("至少需要保留一个模型通道，无法删除")
+		}
+		delete(ai.Channels, id)
+		if config.NormalizeAIChannelID(ai.DefaultChannel) == id || ai.DefaultChannel == id {
+			remaining := make([]string, 0, len(ai.Channels))
+			for key := range ai.Channels {
+				remaining = append(remaining, key)
+			}
+			sort.Strings(remaining)
+			ai.DefaultChannel = remaining[0]
+		}
+		return &ai, nil
+	}
+
 	id := strings.TrimSpace(u.ChannelID)
+
+	// 新建通道：规范化 ID、拒绝冲突，先建空通道再走下面统一的字段赋值。
+	if u.Create {
+		if id == "" {
+			return nil, fmt.Errorf("请填写通道 ID")
+		}
+		id = config.NormalizeAIChannelID(id)
+		if _, exists := ai.Channels[id]; exists {
+			return nil, fmt.Errorf("通道 ID「%s」已存在，请换一个", id)
+		}
+		ai.Channels[id] = config.AIChannelConfig{Provider: "openai_compatible"}
+		if len(ai.Channels) == 1 && strings.TrimSpace(ai.DefaultChannel) == "" {
+			ai.DefaultChannel = id
+		}
+	}
+
 	if id == "" && len(ai.Channels) == 0 {
 		ai.EnsureDefaultFromOpenAI(cfg.OpenAI)
 		id = ai.DefaultChannel
