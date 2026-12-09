@@ -1,0 +1,52 @@
+.airouter-page {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.airouter-profiles {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin: 10px 0;
+}
+
+.airouter-profile {
+    border: 1px solid var(--semi-color-border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    background: var(--semi-color-fill-0);
+}
+
+.airouter-profile-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+.airouter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 12px 16px;
+    margin-top: 6px;
+}
+
+.airouter-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.airouter-field-wide {
+    grid-column: 1 / -1;
+}
+
+.airouter-empty {
+    padding: 16px 0;
+    text-align: center;
+}
+
+.airouter-try-result {
+    margin-top: 12px;
+}
