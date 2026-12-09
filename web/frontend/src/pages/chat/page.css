@@ -403,6 +403,26 @@
     border-color: var(--semi-color-focus-border);
     box-shadow: 0 0 0 2px var(--semi-color-primary-light-default);
 }
+.chat-composer-box.is-dragover {
+    border-color: var(--semi-color-primary);
+    box-shadow: 0 0 0 2px var(--semi-color-primary-light-default);
+}
+.chat-composer-dropzone {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border-radius: 20px;
+    background: var(--semi-color-primary-light-default);
+    color: var(--semi-color-primary);
+    font-size: 14px;
+    font-weight: 600;
+    pointer-events: none;
+}
 .chat-composer-banner { margin-bottom: 2px; }
 .chat-file-list { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; margin-bottom: 12px; }
 .chat-file-chip { max-width: 100%; }
