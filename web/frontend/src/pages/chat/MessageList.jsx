@@ -6,6 +6,8 @@ import { CopyButton, ErrorBanner } from '../../components/ui';
 import { useT } from '../../lib/i18n';
 import { formatDateTime } from '../../lib/format';
 import TurnBody from './TurnBody';
+import BypassAsk from './BypassAsk';
+import { conversationToContextText } from './bypassContext';
 import { LIVE_STATUS_META, buildHistoryBlocks } from './stream';
 
 const { Paragraph, Text } = Typography;
@@ -42,7 +44,7 @@ function useElapsed(startedAt, endedAt, active) {
     return `${minutes}m${seconds % 60}s`;
 }
 
-function MessageRow({ message, canDelete, onDeleteTurn }) {
+function MessageRow({ message, canDelete, onDeleteTurn, conversationId }) {
     const t = useT();
     const isUser = message.role === 'user';
     const isSystem = message.role === 'system';
@@ -84,14 +86,14 @@ function MessageRow({ message, canDelete, onDeleteTurn }) {
                     </span>
                 </div>
                 {content || blocks.length > 0
-                    ? <TurnBody text={content} blocks={blocks} events={null} isAssistant={!isUser} />
+                    ? <TurnBody text={content} blocks={blocks} events={null} isAssistant={!isUser} conversationId={conversationId} />
                     : <Text type="tertiary">—</Text>}
             </div>
         </div>
     );
 }
 
-function LiveRow({ live }) {
+function LiveRow({ live, conversationId }) {
     const t = useT();
     const meta = LIVE_STATUS_META[live.status] || LIVE_STATUS_META.streaming;
     const elapsed = useElapsed(live.startedAt, live.endedAt, live.status === 'streaming');
@@ -112,6 +114,7 @@ function LiveRow({ live }) {
                     events={live.events}
                     streaming={live.status === 'streaming'}
                     openReasoning={live.status === 'streaming'}
+                    conversationId={conversationId}
                 />
                 {live.error && <div className="chat-live-error">{live.error}</div>}
                 {live.notice && <div className="chat-live-notice">{live.notice}</div>}
@@ -200,6 +203,13 @@ export default function MessageList({
         if (newlyCompleted || stickRef.current) scrollToLatest(false);
     }, [signature, summaryKey, loading, scrollToLatest]);
 
+    const buildGlobalContext = useCallback(() => {
+        const label = t('chat.bypassGlobalTitle', null, '旁路提问 · 任务总控');
+        // 给足上下文:带主对话较完整的近期历史(裁到安全长度)+ 当前 live 轮,让旁路提问答得上来。
+        const blockContent = conversationToContextText({ messages: list, live, buildBlocks: buildHistoryBlocks });
+        return { blockKind: 'conversation', blockLabel: label, blockContent };
+    }, [live, list, t]);
+
     const hasContent = Boolean(conversationId || live || list.length);
 
     if (!hasContent) {
@@ -214,6 +224,18 @@ export default function MessageList({
 
     return (
         <div className="chat-message-wrap">
+            {(list.length > 0 || live) && (
+                <div className="chat-bypass-global">
+                    <BypassAsk
+                        triggerVariant="ghost"
+                        triggerLabel={t('chat.bypassGlobal', null, '旁路提问 / btw')}
+                        panelTitle={t('chat.bypassGlobalTitle', null, '旁路提问 · 任务总控')}
+                        conversationId={conversationId}
+                        getContext={buildGlobalContext}
+                        placeholder={t('chat.bypassGlobalPlaceholder', null, '随时问一个问题,主任务继续运行…')}
+                    />
+                </div>
+            )}
             <div className="chat-messages" ref={scrollRef} onScroll={handleScroll}>
                 <ErrorBanner error={error} onRetry={onRetry} />
                 {loading && (
@@ -228,9 +250,10 @@ export default function MessageList({
                         message={message}
                         canDelete={canDelete}
                         onDeleteTurn={onDeleteTurn}
+                        conversationId={conversationId}
                     />
                 ))}
-                {live && <LiveRow live={live} />}
+                {live && <LiveRow live={live} conversationId={conversationId} />}
                 {error && !loading && (
                     <Button icon={<IconRefresh />} theme="borderless" onClick={onRetry} className="chat-retry-inline">
                         {t('common.refresh', null, '刷新')}

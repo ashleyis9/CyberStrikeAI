@@ -668,3 +668,63 @@
     line-height: 1.5;
     color: var(--semi-color-text-2);
 }
+
+/* ===== 旁路提问(side-channel ask) ===== */
+.chat-block-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; width: 100%; }
+.chat-block-head .chat-block-title { flex: 1 1 auto; min-width: 0; }
+.chat-note-head-actions { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+
+/* 过程块上的触发器(药丸) */
+.chat-bypass { display: inline-flex; flex: 0 0 auto; }
+.chat-bypass-trigger-pill {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 1px 8px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--semi-color-border);
+    background: var(--semi-color-bg-1); color: var(--semi-color-text-2);
+    font-size: 11px; line-height: 18px; white-space: nowrap;
+    transition: color .15s, border-color .15s, background .15s;
+}
+.chat-bypass-trigger-pill:hover {
+    color: var(--semi-color-primary);
+    border-color: var(--semi-color-primary-light-active);
+    background: var(--semi-color-primary-light-default);
+}
+.chat-bypass-trigger-ghost { color: var(--semi-color-text-2); }
+.chat-bypass-trigger-ghost:hover { color: var(--semi-color-primary); }
+
+/* 主对话层总入口条 */
+.chat-bypass-global {
+    display: flex; justify-content: flex-end;
+    padding: 6px var(--chat-content-inset) 0;
+    max-width: var(--chat-content-width); width: 100%; align-self: center; margin-inline: auto;
+}
+
+/* 弹层面板 */
+.chat-bypass-popover .semi-popover-content { border-radius: 10px; }
+.chat-bypass-panel {
+    display: flex; flex-direction: column; gap: 8px;
+    width: min(420px, 78vw); padding: 12px;
+}
+.chat-bypass-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chat-bypass-title { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 13px; color: var(--semi-color-text-0); }
+.chat-bypass-head-actions { display: inline-flex; align-items: center; gap: 2px; }
+.chat-bypass-hint { display: block; }
+.chat-bypass-body {
+    display: flex; flex-direction: column; gap: 10px;
+    max-height: 46vh; overflow-y: auto;
+    padding: 8px; border-radius: 8px;
+    background: var(--semi-color-fill-0);
+}
+.chat-bypass-empty { color: var(--semi-color-text-2); font-size: 12px; text-align: center; padding: 14px 6px; }
+.chat-bypass-turn { font-size: 13px; line-height: 1.6; }
+.chat-bypass-turn-user { display: flex; justify-content: flex-end; }
+.chat-bypass-user {
+    max-width: 85%; padding: 6px 10px; border-radius: 10px;
+    background: var(--semi-color-primary-light-default); color: var(--semi-color-text-0);
+    white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.chat-bypass-answer { font-size: 13px; }
+.chat-bypass-turn-error .chat-bypass-answer,
+.chat-bypass-turn-error { color: var(--semi-color-danger); }
+.chat-bypass-input { display: flex; align-items: center; gap: 6px; }
+.chat-bypass-input .semi-input-wrapper { flex: 1 1 auto; }
