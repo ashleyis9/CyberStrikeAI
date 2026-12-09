@@ -876,6 +876,18 @@ func (c *Config) ApplyDefaultAIChannel() {
 	c.NormalizeAIProviderProfiles()
 }
 
+// DefaultChannelOpenAI 实时解析当前默认 AI 通道的 OpenAIConfig（含 model/base_url/api_key）。
+// 供 vision 等需要"跟随默认模型"的场景在调用时读取，而非启动时快照，这样默认通道一换即跟着变。
+func (c *Config) DefaultChannelOpenAI() OpenAIConfig {
+	if c == nil {
+		return OpenAIConfig{}
+	}
+	if oa, _, ok := c.AI.ResolveChannel(c.AI.DefaultChannel); ok {
+		return oa
+	}
+	return c.OpenAI
+}
+
 func (c OpenAIConfig) MaxCompletionTokensEffective() int {
 	out := c.MaxCompletionTokens
 	if out <= 0 {

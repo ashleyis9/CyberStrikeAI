@@ -71,8 +71,16 @@ func (v VisionConfig) DetailEffective() string {
 	}
 }
 
+// ModelIsAuto 表示 vision.model 留空或显式写 "auto"，此时 analyze_image
+// 自动跟随当前默认 AI 通道正在使用的模型，主模型一换就跟着换，无需回来改配置。
+func (v VisionConfig) ModelIsAuto() bool {
+	m := strings.ToLower(strings.TrimSpace(v.Model))
+	return m == "" || m == "auto"
+}
+
 // OpenAICfgEffective 合并主 openai 配置与 vision 覆盖项，供 VL ChatModel 使用。
-// vision.api_key / base_url / provider 留空或省略时，沿用 main（openai）对应字段；vision.model 必填（由 Ready 校验）。
+// vision.api_key / base_url / provider 留空或省略时，沿用 main（openai）对应字段。
+// vision.model 留空或写 "auto" 时跟随 main.Model（默认通道当前模型）；写具体名则钉死该模型。
 func (v VisionConfig) OpenAICfgEffective(main OpenAIConfig) OpenAIConfig {
 	out := main
 	if k := strings.TrimSpace(v.APIKey); k != "" {
@@ -81,8 +89,9 @@ func (v VisionConfig) OpenAICfgEffective(main OpenAIConfig) OpenAIConfig {
 	if u := strings.TrimSpace(v.BaseURL); u != "" {
 		out.BaseURL = u
 	}
-	if m := strings.TrimSpace(v.Model); m != "" {
-		out.Model = m
+	// 仅在显式写了具体模型名（非空、非 auto）时覆盖，否则保留 main.Model 以跟随默认通道。
+	if !v.ModelIsAuto() {
+		out.Model = strings.TrimSpace(v.Model)
 	}
 	if p := strings.TrimSpace(v.Provider); p != "" {
 		out.Provider = p
@@ -91,7 +100,8 @@ func (v VisionConfig) OpenAICfgEffective(main OpenAIConfig) OpenAIConfig {
 	return out
 }
 
-// Ready 表示已启用且模型名非空。
+// Ready 表示已启用即可注册 analyze_image：
+// 显式模型用指定模型，auto/留空跟随默认通道当前模型（运行时解析，缺模型则调用时报错）。
 func (v VisionConfig) Ready() bool {
-	return v.Enabled && strings.TrimSpace(v.Model) != ""
+	return v.Enabled
 }

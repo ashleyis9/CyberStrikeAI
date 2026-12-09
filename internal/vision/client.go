@@ -13,15 +13,22 @@ import (
 	"cyberstrike-ai/internal/openai"
 )
 
+// defaultOpenAIResolver 返回"当前默认 AI 通道"的 OpenAIConfig。
+// 在 Analyze 调用时实时读取，使 vision.model=auto/留空 能跟随运行中默认模型的切换。
+type defaultOpenAIResolver func() config.OpenAIConfig
+
 // Client 调用独立 Vision ChatModel（单次 Generate）。
 type Client struct {
-	cfg    config.VisionConfig
-	mainOA config.OpenAIConfig
+	cfg            config.VisionConfig
+	resolveDefault defaultOpenAIResolver
 }
 
-// NewClient 构造视觉客户端。
-func NewClient(visionCfg config.VisionConfig, mainOpenAI config.OpenAIConfig) *Client {
-	return &Client{cfg: visionCfg, mainOA: mainOpenAI}
+// NewClient 构造视觉客户端。resolveDefault 为 nil 时退化为使用传入的静态默认配置。
+func NewClient(visionCfg config.VisionConfig, resolveDefault defaultOpenAIResolver) *Client {
+	if resolveDefault == nil {
+		resolveDefault = func() config.OpenAIConfig { return config.OpenAIConfig{} }
+	}
+	return &Client{cfg: visionCfg, resolveDefault: resolveDefault}
 }
 
 // Analyze 将图片字节送入 VL 模型并返回文本描述。
@@ -33,7 +40,7 @@ func (c *Client) Analyze(ctx context.Context, img ImagePayload, question string)
 	if mime == "" {
 		mime = "image/jpeg"
 	}
-	oa := c.cfg.OpenAICfgEffective(c.mainOA)
+	oa := c.cfg.OpenAICfgEffective(c.resolveDefault())
 	if strings.TrimSpace(oa.APIKey) == "" {
 		return "", fmt.Errorf("vision API key is empty (set vision.api_key or openai.api_key)")
 	}
