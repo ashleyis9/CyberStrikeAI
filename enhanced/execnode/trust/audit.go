@@ -48,14 +48,17 @@ func (nopAuditor) Log(Event) {}
 // FileAuditor 把审计以 JSON Lines 追加到文件, 同时可选回调(供日志打印)。
 // 并发安全。文件打不开时降级为仅回调, 不致命。
 type FileAuditor struct {
-	mu   sync.Mutex
-	f    *os.File
-	echo func(Event)
+	mu       sync.Mutex
+	f        *os.File
+	echo     func(Event)
+	path     string
+	maxBytes int64
+	size     int64
 }
 
 // NewFileAuditor 打开(或创建)审计文件并追加写。path 为空=仅回调。
 func NewFileAuditor(path string, echo func(Event)) (*FileAuditor, error) {
-	a := &FileAuditor{echo: echo}
+	a := &FileAuditor{echo: echo, path: path, maxBytes: 10 << 20}
 	if path == "" {
 		return a, nil
 	}
@@ -67,6 +70,9 @@ func NewFileAuditor(path string, echo func(Event)) (*FileAuditor, error) {
 		return a, err // 返回 a(仅回调可用) + 错误, 调用方自行决定是否致命
 	}
 	a.f = f
+	if st, serr := f.Stat(); serr == nil {
+		a.size = st.Size()
+	}
 	return a, nil
 }
 
@@ -87,8 +93,28 @@ func (a *FileAuditor) Log(e Event) {
 	}
 	b = append(b, '\n')
 	a.mu.Lock()
-	_, _ = a.f.Write(b)
+	n, _ := a.f.Write(b)
+	a.size += int64(n)
+	if a.maxBytes > 0 && a.size >= a.maxBytes {
+		a.rotate()
+	}
 	a.mu.Unlock()
+}
+
+// rotate 关闭当前文件, 重命名为 .1(覆盖旧备份), 重开空文件。调用方须持有 mu。
+func (a *FileAuditor) rotate() {
+	if a.f == nil || a.path == "" {
+		return
+	}
+	_ = a.f.Close()
+	_ = os.Rename(a.path, a.path+".1")
+	f, err := os.OpenFile(a.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		a.f = nil
+		return
+	}
+	a.f = f
+	a.size = 0
 }
 
 // Close 关闭审计文件。
