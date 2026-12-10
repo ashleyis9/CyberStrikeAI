@@ -198,6 +198,24 @@ func permissionForRequest(method, fullPath string) string {
 		return "openapi:read"
 	case strings.HasPrefix(path, "/fofa"):
 		return "fofa:execute"
+	case strings.HasPrefix(path, "/enhanced/status"):
+		return "dashboard:read"
+	case strings.HasPrefix(path, "/enhanced/exec"):
+		return "agent:execute"
+	case strings.HasPrefix(path, "/enhanced/bypass"):
+		return "chat:write"
+	case strings.HasPrefix(path, "/enhanced/subscription"):
+		return "mcp:write"
+	case strings.HasPrefix(path, "/enhanced/gear"),
+		strings.HasPrefix(path, "/enhanced/scope"),
+		strings.HasPrefix(path, "/enhanced/reflector"),
+		strings.HasPrefix(path, "/enhanced/sandbox"),
+		strings.HasPrefix(path, "/enhanced/verifier"),
+		strings.HasPrefix(path, "/enhanced/cua"),
+		strings.HasPrefix(path, "/enhanced/ai"):
+		return "hitl:write"
+	case strings.HasPrefix(path, "/enhanced/"):
+		return "agent:execute"
 	default:
 		return ""
 	}
