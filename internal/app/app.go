@@ -206,6 +206,14 @@ func New(cfg *config.Config, log *logger.Logger, configPath, updateActivation st
 	}
 	aiRouter := ai.NewRouter(aiRouterCfg)
 	handler.EnhancedChannelSelector = aiRouter.Select
+	aiRouter.SetUsageSink(func(e ai.UsageEvent) {
+		if err := db.InsertAIChannelUsage(e.Time, e.ChannelID, e.Model, e.ConversationID, e.PromptTokens, e.CompletionTokens, e.TotalTokens, e.Cost); err != nil {
+			log.Logger.Warn("AI 渠道用量落库失败", zap.String("channel", e.ChannelID), zap.Error(err))
+		}
+	})
+	aiRouter.SetUsageLister(func(channelID string, limit int) (interface{}, error) {
+		return db.ListAIChannelUsage(channelID, limit)
+	})
 	// 阶段六 item5: 注入"按请求内容自动打任务标签再择优"接入点(未显式指定任务类型时自动分类)。
 	handler.EnhancedChannelSelectorByContent = aiRouter.SelectByContent
 

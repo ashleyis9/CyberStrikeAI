@@ -2,6 +2,7 @@ package ai
 
 import (
 	"sync"
+	"time"
 
 	"cyberstrike-ai/internal/config"
 )
@@ -106,3 +107,21 @@ func (l *UsageLedger) Reset(channelID string) {
 	}
 	l.by = make(map[string]*channelUsage)
 }
+
+// UsageEvent 是单次 AI 调用的用量事件, 供持久化钩子(UsageSink)落库。
+type UsageEvent struct {
+	Time             time.Time
+	ChannelID        string
+	Model            string
+	ConversationID   string
+	PromptTokens     int
+	CompletionTokens int
+	TotalTokens      int
+	Cost             float64
+}
+
+// UsageSink 在每次 Record 后被调用以持久化用量; 由 app 装配, enhanced/ai 不依赖数据库层。
+type UsageSink func(UsageEvent)
+
+// UsageLister 读取已落库的用量记录(channelID 为空=全部), 由 app 装配。返回值需可 JSON 序列化。
+type UsageLister func(channelID string, limit int) (interface{}, error)

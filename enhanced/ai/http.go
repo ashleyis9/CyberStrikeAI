@@ -2,8 +2,10 @@ package ai
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"cyberstrike-ai/internal/config"
 
@@ -16,6 +18,8 @@ import (
 type Router struct {
 	mu     sync.RWMutex
 	cfg    RouterConfig
+	lister UsageLister  // 可选: 落库记录读取钩子
+	sink   UsageSink    // 可选: 用量持久化钩子(nil=仅内存)
 	ledger *UsageLedger // 阶段六 item5: 真实用量账本, 支撑动态成本择优
 }
 
@@ -46,9 +50,22 @@ func (r *Router) SelectByContent(cfg *config.Config, content string) (string, bo
 	return r.Select(cfg, ClassifyTask(content))
 }
 
-// RecordUsage 上报一次调用的真实 token 用量(阶段六 item5)。单价取自该渠道当前画像
-// (InputPricePer1K/OutputPricePer1K); 未配单价则只累计 token、成本记 0(不参与动态成本)。
-func (r *Router) RecordUsage(channelID string, promptTokens, completionTokens int) {
+// SetUsageSink 安装用量持久化钩子, 每次 RecordUsage 后同步调用(钩子应自行处理错误, 不得 panic)。
+func (r *Router) SetUsageSink(s UsageSink) {
+	r.mu.Lock()
+	r.sink = s
+	r.mu.Unlock()
+}
+
+// SetUsageLister 安装落库记录读取钩子(供 GET /enhanced/ai/usage/log)。
+func (r *Router) SetUsageLister(l UsageLister) {
+	r.mu.Lock()
+	r.lister = l
+	r.mu.Unlock()
+}
+
+// RecordUsageDetail 同 RecordUsage, 但额外携带模型名与 conversation_id 供落库。
+func (r *Router) RecordUsageDetail(channelID, model, conversationID string, promptTokens, completionTokens int) {
 	want := config.NormalizeAIChannelID(channelID)
 	r.mu.RLock()
 	var inP, outP float64
@@ -58,8 +75,30 @@ func (r *Router) RecordUsage(channelID string, promptTokens, completionTokens in
 			break
 		}
 	}
+	sink := r.sink
 	r.mu.RUnlock()
 	r.ledger.Record(channelID, promptTokens, completionTokens, inP, outP)
+	if sink == nil || want == "" {
+		return
+	}
+	if promptTokens < 0 {
+		promptTokens = 0
+	}
+	if completionTokens < 0 {
+		completionTokens = 0
+	}
+	sink(UsageEvent{
+		Time: time.Now(), ChannelID: want, Model: model, ConversationID: conversationID,
+		PromptTokens: promptTokens, CompletionTokens: completionTokens,
+		TotalTokens: promptTokens + completionTokens,
+		Cost:        float64(promptTokens)/1000.0*inP + float64(completionTokens)/1000.0*outP,
+	})
+}
+
+// RecordUsage 上报一次调用的真实 token 用量(阶段六 item5)。单价取自该渠道当前画像
+// (InputPricePer1K/OutputPricePer1K); 未配单价则只累计 token、成本记 0(不参与动态成本)。
+func (r *Router) RecordUsage(channelID string, promptTokens, completionTokens int) {
+	r.RecordUsageDetail(channelID, "", "", promptTokens, completionTokens)
 }
 
 // Status 返回当前路由配置快照(供 UI/状态接口展示)。
@@ -136,13 +175,31 @@ func (r *Router) RegisterRoutes(rg gin.IRouter, cfg *config.Config) {
 			ChannelID        string `json:"channelId"`
 			PromptTokens     int    `json:"promptTokens"`
 			CompletionTokens int    `json:"completionTokens"`
+			Model            string `json:"model"`
+			ConversationID   string `json:"conversationId"`
 		}
 		if err := ctx.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.ChannelID) == "" {
 			ctx.JSON(http.StatusBadRequest, gin.H{"error": `请求体需为 {"channelId":"...","promptTokens":N,"completionTokens":N}`})
 			return
 		}
-		r.RecordUsage(req.ChannelID, req.PromptTokens, req.CompletionTokens)
+		r.RecordUsageDetail(req.ChannelID, strings.TrimSpace(req.Model), strings.TrimSpace(req.ConversationID), req.PromptTokens, req.CompletionTokens)
 		ctx.JSON(http.StatusOK, gin.H{"usage": r.ledger.Snapshot()})
+	})
+	rg.GET("/enhanced/ai/usage/log", func(ctx *gin.Context) {
+		r.mu.RLock()
+		lister := r.lister
+		r.mu.RUnlock()
+		if lister == nil {
+			ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": "用量落库未启用"})
+			return
+		}
+		limit, _ := strconv.Atoi(ctx.Query("limit"))
+		rows, err := lister(strings.TrimSpace(ctx.Query("channel")), limit)
+		if err != nil {
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		ctx.JSON(http.StatusOK, gin.H{"log": rows})
 	})
 	rg.DELETE("/enhanced/ai/usage", func(ctx *gin.Context) {
 		r.ledger.Reset(strings.TrimSpace(ctx.Query("channelId")))

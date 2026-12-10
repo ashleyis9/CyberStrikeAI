@@ -307,6 +307,18 @@ CREATE TABLE messages (
     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
 );
 
+CREATE TABLE ai_channel_usage_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel_id TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    conversation_id TEXT NOT NULL DEFAULT '',
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    cost REAL NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL
+);
+
 CREATE TABLE model_token_usage (
     id TEXT PRIMARY KEY,
     process_detail_id TEXT NOT NULL UNIQUE,
@@ -815,6 +827,10 @@ CREATE INDEX idx_knowledge_retrieval_logs_created_at ON knowledge_retrieval_logs
 CREATE INDEX idx_knowledge_retrieval_logs_message ON knowledge_retrieval_logs(message_id);
 
 CREATE INDEX idx_messages_conversation_id ON messages(conversation_id);
+
+CREATE INDEX idx_ai_channel_usage_log_channel ON ai_channel_usage_log(channel_id, created_at);
+
+CREATE INDEX idx_ai_channel_usage_log_created_at ON ai_channel_usage_log(created_at);
 
 CREATE INDEX idx_model_token_usage_conversation ON model_token_usage(conversation_id);
 
