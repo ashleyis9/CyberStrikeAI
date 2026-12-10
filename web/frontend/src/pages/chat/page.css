@@ -754,3 +754,9 @@
 .chat-bypass-turn-error { color: var(--semi-color-danger); }
 .chat-bypass-input { display: flex; align-items: center; gap: 6px; }
 .chat-bypass-input .semi-input-wrapper { flex: 1 1 auto; }
+
+/* 旁路讨论列表 */
+.chat-bypass-scope { display: flex; flex-direction: column; gap: 6px; }
+.chat-bypass-scope-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.chat-bypass-scope-turns { display: flex; flex-direction: column; gap: 8px; padding-left: 6px; }
+.chat-bypass-time { display: block; font-size: 11px; margin-top: 2px; }

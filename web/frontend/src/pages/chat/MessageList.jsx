@@ -7,6 +7,7 @@ import { useT } from '../../lib/i18n';
 import { formatDateTime } from '../../lib/format';
 import TurnBody from './TurnBody';
 import BypassAsk from './BypassAsk';
+import BypassList from './BypassList';
 import { conversationToContextText } from './bypassContext';
 import { LIVE_STATUS_META, buildHistoryBlocks } from './stream';
 
@@ -226,6 +227,7 @@ export default function MessageList({
         <div className="chat-message-wrap">
             {(list.length > 0 || live) && (
                 <div className="chat-bypass-global">
+                    <BypassList conversationId={conversationId} />
                     <BypassAsk
                         triggerVariant="ghost"
                         triggerLabel={t('chat.bypassGlobal', null, '旁路提问 / btw')}
