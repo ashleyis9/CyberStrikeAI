@@ -2,7 +2,8 @@
    loginAndValidate, validateTokenSession, fetchCatalogCached, invalidateCatalogCache, streamTest,
    cancelByConversationId, extractConversationId, AGENT_MODES, toPrompt,
    defaultInstruction, markdownToHtml, CSAI_LIMITS, isExtensionContextError,
-   REASONING_MODES, REASONING_EFFORTS, fetchExecDevices, setExecDevice */
+   REASONING_MODES, REASONING_EFFORTS, fetchExecDevices, setExecDevice,
+   setTrust, bypassAsk, bypassHistory, bypassClear */
 
 let config = {};
 let entries = [];
@@ -422,6 +423,13 @@ function updateSendButtons() {
   const ok = !!token;
   $('btn-send').disabled = !selectedEntryId || !ok;
   $('btn-latest-xhr').disabled = !ok;
+  $('btn-trust').disabled = !ok;
+  updateBypassButton();
+}
+
+function updateBypassButton() {
+  const r = selectedRun();
+  $('btn-bypass').disabled = !(token && r && r.conversationId);
 }
 
 function selectEntry(id) {
@@ -642,6 +650,7 @@ function setRunStatus(runId, status) {
 function setRunConversationId(runId, cid) {
   const r = runs.find((x) => x.id === runId);
   if (r && cid) r.conversationId = cid;
+  if (r && cid && runId === selectedRunId) updateBypassButton();
 }
 
 async function initConfig() {
@@ -1278,6 +1287,165 @@ $('send-form').addEventListener('submit', (ev) => {
   onSendConfirmed();
 });
 $('dlg-cancel').addEventListener('click', () => $('send-dialog').close());
+
+// ── Trust panel ──
+let trustPending = null;
+function trustMsg(t) { $('trust-msg').textContent = t || ''; }
+
+function fmtTrustState(d) {
+  if (!d.trusted) return 'off';
+  if (!d.trustExpiresAt) return 'ON (permanent)';
+  const left = Math.max(0, Math.round((d.trustExpiresAt - Date.now()) / 60000));
+  return 'ON (' + left + ' min left)';
+}
+
+async function renderTrustList() {
+  const ul = $('trust-list');
+  ul.textContent = '';
+  const baseUrl = baseUrlFrom(await loadConfig());
+  let items;
+  try {
+    ({ items } = await fetchExecDevices(baseUrl, token));
+  } catch (err) {
+    if (await handleAuthFailure(err, 'Token invalid or expired — please Validate again')) { $('trust-dialog').close(); return; }
+    trustMsg('Load failed: ' + err.message);
+    return;
+  }
+  const nodes = items.filter((d) => d.id !== 'auto' && d.id !== 'vps' && d.online);
+  if (!nodes.length) trustMsg('No online nodes.');
+  for (const d of nodes) {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.className = 'trust-name';
+    name.textContent = d.label;
+    const badge = document.createElement('span');
+    badge.className = 'trust-badge' + (d.trusted ? ' on' : '');
+    badge.textContent = 'trust: ' + fmtTrustState(d);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn ' + (d.trusted ? 'btn--ghost' : 'btn--danger');
+    btn.textContent = d.trusted ? 'Turn off' : 'Turn on';
+    btn.disabled = !d.trusted && !d.trustEligible;
+    if (btn.disabled) btn.title = 'Node is not trust-eligible';
+    btn.addEventListener('click', () => (d.trusted ? doTrust(d, 'off') : askTrustConfirm(d)));
+    li.append(name, badge, btn);
+    ul.appendChild(li);
+  }
+}
+
+function trustConversationId() {
+  const r = selectedRun();
+  return (r && r.conversationId) || '';
+}
+
+function askTrustConfirm(d) {
+  // devtools 面板里 window.confirm 不可用, 用面板内二次确认。
+  trustPending = d;
+  const ttl = $('trust-ttl').selectedOptions[0].textContent;
+  $('trust-confirm-text').textContent =
+    'Enable FULL-PERMISSION trust on "' + d.label + '" for ' + ttl + '? The agent can then run commands on this node without further approval.';
+  $('trust-confirm').classList.remove('hidden');
+}
+
+async function doTrust(d, action) {
+  const baseUrl = baseUrlFrom(await loadConfig());
+  trustMsg('Working…');
+  try {
+    await setTrust(baseUrl, token, d.id, action, Number($('trust-ttl').value), trustConversationId());
+    trustMsg('trust ' + action + ' OK: ' + d.id);
+  } catch (err) {
+    if (await handleAuthFailure(err, 'Token invalid or expired — please Validate again')) { $('trust-dialog').close(); return; }
+    trustMsg('trust ' + action + ' failed: ' + err.message);
+  }
+  await renderTrustList();
+}
+
+async function openTrustDialog() {
+  if (!(await ensureAuthReady())) return;
+  trustPending = null;
+  $('trust-confirm').classList.add('hidden');
+  trustMsg('');
+  $('trust-dialog').showModal();
+  await renderTrustList();
+}
+
+// ── Bypass ask (whole conversation) ──
+function bypassContextText(run) {
+  const text = [run.progress || '', run.final || ''].filter(Boolean).join('\n\n');
+  return text.length > 12000 ? text.slice(-12000) : text;
+}
+
+function renderBypassTurns(turns) {
+  $('bypass-history').textContent = (turns || [])
+    .map((t) => (t.role === 'user' ? 'Q: ' : 'A: ') + t.content)
+    .join('\n\n');
+  const h = $('bypass-history');
+  h.scrollTop = h.scrollHeight;
+}
+
+async function openBypassDialog() {
+  const run = selectedRun();
+  if (!run || !run.conversationId || !(await ensureAuthReady())) return;
+  $('bypass-msg').textContent = '';
+  $('bypass-history').textContent = '';
+  $('bypass-dialog').showModal();
+  try {
+    const baseUrl = baseUrlFrom(await loadConfig());
+    renderBypassTurns(await bypassHistory(baseUrl, token, run.conversationId));
+  } catch (_) { /* history is optional */ }
+}
+
+async function onBypassAsk() {
+  const run = selectedRun();
+  const question = $('bypass-question').value.trim();
+  if (!run || !run.conversationId || !question) return;
+  $('bypass-send').disabled = true;
+  $('bypass-msg').textContent = 'Asking…';
+  try {
+    const cfg = await loadConfig();
+    const res = await bypassAsk(baseUrlFrom(cfg), token, {
+      channelId: cfg.lastChannelId || '',
+      conversationId: run.conversationId,
+      blockLabel: run.title || '整段对话',
+      blockContent: bypassContextText(run),
+      question,
+    });
+    renderBypassTurns(res.turns && res.turns.length ? res.turns : [{ role: 'user', content: question }, { role: 'assistant', content: res.answer }]);
+    $('bypass-question').value = '';
+    $('bypass-msg').textContent = '';
+  } catch (err) {
+    if (await handleAuthFailure(err, 'Token invalid or expired — please Validate again')) { $('bypass-dialog').close(); return; }
+    $('bypass-msg').textContent = 'Failed: ' + err.message;
+  } finally {
+    $('bypass-send').disabled = false;
+  }
+}
+
+async function onBypassClear() {
+  const run = selectedRun();
+  if (!run || !run.conversationId) return;
+  try {
+    await bypassClear(baseUrlFrom(await loadConfig()), token, run.conversationId);
+    $('bypass-history').textContent = '';
+  } catch (err) {
+    $('bypass-msg').textContent = 'Clear failed: ' + err.message;
+  }
+}
+
+$('btn-trust').addEventListener('click', openTrustDialog);
+$('trust-close').addEventListener('click', () => $('trust-dialog').close());
+$('trust-refresh').addEventListener('click', renderTrustList);
+$('trust-confirm-back').addEventListener('click', () => { trustPending = null; $('trust-confirm').classList.add('hidden'); });
+$('trust-confirm-ok').addEventListener('click', async () => {
+  const d = trustPending;
+  trustPending = null;
+  $('trust-confirm').classList.add('hidden');
+  if (d) await doTrust(d, 'on');
+});
+$('btn-bypass').addEventListener('click', openBypassDialog);
+$('bypass-close').addEventListener('click', () => $('bypass-dialog').close());
+$('bypass-send').addEventListener('click', onBypassAsk);
+$('bypass-clear').addEventListener('click', onBypassClear);
 
 setupTabs();
 setupCsSelects();

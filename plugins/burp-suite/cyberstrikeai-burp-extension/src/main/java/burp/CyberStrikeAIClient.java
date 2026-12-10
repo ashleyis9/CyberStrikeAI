@@ -143,10 +143,28 @@ final class CyberStrikeAIClient {
     static final class ExecDevice {
         final String id;
         final String label;
+        /** Trust state (only meaningful for nodes). */
+        final boolean trusted;
+        final boolean trustEligible;
+        /** Unix ms when trust auto-expires; 0 = no auto-fallback. */
+        final long trustExpiresAt;
+        final boolean online;
 
         ExecDevice(String id, String label) {
+            this(id, label, false, false, 0L, true);
+        }
+
+        ExecDevice(String id, String label, boolean trusted, boolean trustEligible, long trustExpiresAt, boolean online) {
             this.id = id == null ? "" : id;
             this.label = label == null || label.isEmpty() ? (this.id.isEmpty() ? "Auto" : this.id) : label;
+            this.trusted = trusted;
+            this.trustEligible = trustEligible;
+            this.trustExpiresAt = trustExpiresAt;
+            this.online = online;
+        }
+
+        boolean isNode() {
+            return !id.isEmpty() && !"vps".equals(id) && !"auto".equals(id);
         }
 
         @Override
@@ -399,7 +417,10 @@ final class CyberStrikeAIClient {
             if (!egress.isEmpty()) {
                 label = label + " · " + egress;
             }
-            out.add(new ExecDevice(id, label));
+            boolean trusted = SimpleJson.extractBooleanField(obj, "trusted", false);
+            boolean eligible = SimpleJson.extractBooleanField(obj, "trust_eligible", false);
+            long expires = SimpleJson.extractLongField(obj, "trust_expires_at", 0L);
+            out.add(new ExecDevice(id, label, trusted, eligible, expires, online));
         }
         return new ExecDeviceList(active, out);
     }
@@ -412,11 +433,98 @@ final class CyberStrikeAIClient {
         authorizedPut(cfg.baseUrl, token, "/api/enhanced/exec/select", body);
     }
 
+
+    // ---- Trust (per-node full-permission switch; dangerous, HITL only) ----
+
+    /**
+     * Turns trust on/off for an execution node. {@code ttlSeconds} only applies to "on".
+     * Returns the raw JSON response.
+     */
+    String setTrust(Config cfg, String token, String device, boolean on, int ttlSeconds, String conversationId) throws IOException {
+        String d = device == null ? "" : device.trim();
+        if (d.isEmpty() || "vps".equals(d) || "auto".equals(d)) {
+            throw new IOException("Trust applies to execution nodes only.");
+        }
+        StringBuilder b = new StringBuilder("{");
+        b.append("\"device\":\"").append(escapeJson(d)).append("\",");
+        b.append("\"action\":\"").append(on ? "on" : "off").append("\",");
+        b.append("\"ttl_seconds\":").append(on ? Math.max(0, ttlSeconds) : 0).append(",");
+        b.append("\"conversation_id\":\"").append(escapeJson(conversationId == null ? "" : conversationId.trim())).append("\"}");
+        return authorizedPost(cfg.baseUrl, token, "/api/enhanced/exec/trust", b.toString());
+    }
+
+    // ---- Bypass ask (side-channel Q&A about the whole conversation) ----
+
+    static final class BypassTurn {
+        final String role;
+        final String content;
+
+        BypassTurn(String role, String content) {
+            this.role = role == null ? "" : role;
+            this.content = content == null ? "" : content;
+        }
+    }
+
+    static final class BypassResult {
+        final String answer;
+        final List<BypassTurn> turns;
+
+        BypassResult(String answer, List<BypassTurn> turns) {
+            this.answer = answer == null ? "" : answer;
+            this.turns = turns;
+        }
+    }
+
+    private static List<BypassTurn> parseTurns(String resp) {
+        List<BypassTurn> turns = new ArrayList<>();
+        for (String obj : SimpleJson.extractObjectArray(resp, "turns")) {
+            turns.add(new BypassTurn(SimpleJson.extractStringField(obj, "role"),
+                    SimpleJson.extractStringField(obj, "content")));
+        }
+        return turns;
+    }
+
+    /** Non-streaming ask; scopeId/blockKind are fixed to "conversation" (plan A). */
+    BypassResult askBypass(Config cfg, String token, String channelId, String conversationId,
+                           String blockLabel, String blockContent, String question) throws IOException {
+        StringBuilder b = new StringBuilder("{");
+        b.append("\"channelId\":\"").append(escapeJson(channelId == null ? "" : channelId.trim())).append("\",");
+        b.append("\"conversationId\":\"").append(escapeJson(conversationId == null ? "" : conversationId.trim())).append("\",");
+        b.append("\"scopeId\":\"conversation\",\"blockKind\":\"conversation\",");
+        b.append("\"blockLabel\":\"").append(escapeJson(blockLabel == null ? "" : blockLabel)).append("\",");
+        b.append("\"blockContent\":\"").append(escapeJson(blockContent == null ? "" : blockContent)).append("\",");
+        b.append("\"question\":\"").append(escapeJson(question == null ? "" : question)).append("\",");
+        b.append("\"history\":[]}");
+        String resp = authorizedPost(cfg.baseUrl, token, "/api/enhanced/bypass/ask", b.toString());
+        return new BypassResult(SimpleJson.extractStringField(resp, "answer"), parseTurns(resp));
+    }
+
+    List<BypassTurn> fetchBypassHistory(Config cfg, String token, String conversationId) throws IOException {
+        String path = "/api/enhanced/bypass/history?conversationId="
+                + java.net.URLEncoder.encode(conversationId == null ? "" : conversationId.trim(), "UTF-8")
+                + "&scopeId=conversation";
+        return parseTurns(authorizedGet(cfg.baseUrl, token, path));
+    }
+
+    void clearBypass(Config cfg, String token, String conversationId) throws IOException {
+        String body = "{\"conversationId\":\"" + escapeJson(conversationId == null ? "" : conversationId.trim())
+                + "\",\"scopeId\":\"conversation\"}";
+        authorizedPost(cfg.baseUrl, token, "/api/enhanced/bypass/clear", body);
+    }
+
     private String authorizedPut(String baseUrl, String token, String path, String body) throws IOException {
+        return authorizedWrite("PUT", baseUrl, token, path, body);
+    }
+
+    private String authorizedPost(String baseUrl, String token, String path, String body) throws IOException {
+        return authorizedWrite("POST", baseUrl, token, path, body);
+    }
+
+    private String authorizedWrite(String method, String baseUrl, String token, String path, String body) throws IOException {
         URL url = new URL(baseUrl + path);
         HttpURLConnection conn = SslTrustAll.open(url, AUTH_CONNECT_TIMEOUT_MS, AUTH_READ_TIMEOUT_MS);
         try {
-            conn.setRequestMethod("PUT");
+            conn.setRequestMethod(method);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Accept", "application/json");
@@ -429,9 +537,9 @@ final class CyberStrikeAIClient {
             if (code < 200 || code >= 300) {
                 String serverError = SimpleJson.extractStringField(resp, "error");
                 if (!serverError.isEmpty()) {
-                    throw new IOException("PUT " + path + " failed (" + code + "): " + serverError);
+                    throw new IOException(method + " " + path + " failed (" + code + "): " + serverError);
                 }
-                throw new IOException("PUT " + path + " failed (" + code + ").");
+                throw new IOException(method + " " + path + " failed (" + code + ").");
             }
             return resp;
         } finally {

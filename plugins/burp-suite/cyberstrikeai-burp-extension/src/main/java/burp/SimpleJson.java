@@ -94,6 +94,25 @@ final class SimpleJson {
         return defaultValue;
     }
 
+    static long extractLongField(String json, String key, long defaultValue) {
+        if (json == null || key == null) return defaultValue;
+        String needle = "\"" + key + "\"";
+        int k = json.indexOf(needle);
+        if (k < 0) return defaultValue;
+        int colon = json.indexOf(':', k + needle.length());
+        if (colon < 0) return defaultValue;
+        int i = colon + 1;
+        while (i < json.length() && Character.isWhitespace(json.charAt(i))) i++;
+        int j = i;
+        while (j < json.length() && (Character.isDigit(json.charAt(j)) || (j == i && json.charAt(j) == '-'))) j++;
+        if (j == i) return defaultValue;
+        try {
+            return Long.parseLong(json.substring(i, j));
+        } catch (NumberFormatException e) {
+            return defaultValue;
+        }
+    }
+
     /** Extracts the raw JSON of a nested object field, e.g. the "ai" object inside GET /api/config. Empty if absent or not an object. */
     static String extractObjectField(String json, String key) {
         if (json == null || key == null) return "";

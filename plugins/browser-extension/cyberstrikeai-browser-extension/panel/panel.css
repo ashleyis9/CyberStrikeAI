@@ -1007,3 +1007,26 @@ body {
   padding-top: 14px;
   border-top: 1px solid var(--csai-border);
 }
+
+/* ── Trust / Bypass dialogs ── */
+.side-dialog {
+  border: 1px solid var(--csai-border);
+  border-radius: 12px;
+  padding: 0;
+  width: min(560px, 92vw);
+  background: var(--csai-surface);
+  color: var(--csai-text);
+  box-shadow: var(--csai-shadow-md);
+}
+.side-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+.side-dialog-body { padding: 18px; }
+.side-dialog h3 { margin: 0 0 8px; }
+.side-dialog .hint { font-size: 12px; opacity: 0.8; margin: 6px 0; }
+.side-dialog textarea, .side-dialog select { width: 100%; box-sizing: border-box; }
+.trust-list { list-style: none; margin: 10px 0; padding: 0; }
+.trust-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--csai-border); }
+.trust-list .trust-name { flex: 1; }
+.trust-badge { font-size: 11px; padding: 1px 6px; border-radius: 8px; border: 1px solid var(--csai-border); }
+.trust-badge.on { color: #c0392b; border-color: #c0392b; }
+.trust-confirm { border: 1px solid #c0392b; border-radius: 8px; padding: 10px; margin: 8px 0; }
+.bypass-history { max-height: 260px; overflow: auto; white-space: pre-wrap; margin-bottom: 8px; }

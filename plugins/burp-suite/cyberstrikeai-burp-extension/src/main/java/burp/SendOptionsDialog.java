@@ -41,6 +41,11 @@ final class SendOptionsDialog {
     private static String lastReasoningEffort = "";
     private static String lastExecDevice = "auto";
 
+    /** Channel id most recently chosen in the send dialog ("" = server default). */
+    static String lastChannelId() {
+        return lastChannelId;
+    }
+
     static Result show(
             Component parent,
             CyberStrikeAIClient client,

@@ -50,6 +50,8 @@
         <button id="btn-send" type="button" class="btn btn--primary" disabled>Send</button>
         <button id="btn-latest-xhr" type="button" class="btn btn--secondary" disabled>Latest XHR</button>
         <button id="btn-stop" type="button" class="btn btn--danger">Stop</button>
+        <button id="btn-trust" type="button" class="btn btn--secondary" disabled>Trust</button>
+        <button id="btn-bypass" type="button" class="btn btn--secondary" disabled title="Available once the run has a conversationId">旁路追问</button>
         <span class="action-divider"></span>
         <button id="btn-copy" type="button" class="btn btn--ghost">Copy</button>
         <button id="btn-clear" type="button" class="btn btn--ghost">Clear Output</button>
@@ -223,6 +225,46 @@
         <button type="submit" value="ok" class="btn btn--primary">OK</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="trust-dialog" class="side-dialog">
+    <div class="side-dialog-body">
+      <h3>Node trust</h3>
+      <p class="hint">Trust grants a node full permissions (dangerous). Enabling requires confirmation.</p>
+      <label class="field block">TTL
+        <select id="trust-ttl">
+          <option value="900">15 min</option>
+          <option value="1800" selected>30 min</option>
+          <option value="3600">60 min</option>
+          <option value="0">Permanent (no auto-revert)</option>
+        </select>
+      </label>
+      <ul id="trust-list" class="trust-list"></ul>
+      <div id="trust-confirm" class="trust-confirm hidden">
+        <p id="trust-confirm-text"></p>
+        <button type="button" id="trust-confirm-ok" class="btn btn--danger">Confirm enable trust</button>
+        <button type="button" id="trust-confirm-back" class="btn btn--ghost">Back</button>
+      </div>
+      <p id="trust-msg" class="hint"></p>
+      <div class="dialog-actions">
+        <button type="button" id="trust-refresh" class="btn btn--ghost">Refresh</button>
+        <button type="button" id="trust-close" class="btn btn--ghost">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="bypass-dialog" class="side-dialog">
+    <div class="side-dialog-body">
+      <h3>旁路追问 (whole conversation)</h3>
+      <pre id="bypass-history" class="log bypass-history"></pre>
+      <textarea id="bypass-question" rows="3" placeholder="Ask a side question about this conversation…"></textarea>
+      <p id="bypass-msg" class="hint"></p>
+      <div class="dialog-actions">
+        <button type="button" id="bypass-clear" class="btn btn--ghost">Clear history</button>
+        <button type="button" id="bypass-close" class="btn btn--ghost">Close</button>
+        <button type="button" id="bypass-send" class="btn btn--primary">Ask</button>
+      </div>
+    </div>
   </dialog>
 
   <script src="../lib/constants.js"></script>

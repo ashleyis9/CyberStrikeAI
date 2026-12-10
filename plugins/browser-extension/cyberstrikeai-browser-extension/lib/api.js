@@ -134,7 +134,17 @@ async function fetchExecDevices(baseUrl, token, signal) {
     let label = d.display_name || d.id;
     if (d.id !== 'vps' && !d.online) label += ' · offline';
     if (d.egress) label += ' · ' + d.egress;
-    items.push({ id: d.id, label });
+    const tw = d.trust && typeof d.trust === 'object' ? d.trust : null;
+    items.push({
+      id: d.id,
+      label,
+      kind: d.kind || '',
+      online: d.kind === 'vps' ? true : !!d.online,
+      trustEligible: !!(d.trust_eligible || (tw && tw.eligible)),
+      trusted: !!(d.trusted || (tw && tw.trusted)),
+      trustExpiresAt: Number(d.trust_expires_at || (tw && tw.expires_at) || 0),
+      trustActor: d.trust_actor || (tw && tw.actor) || '',
+    });
   }
   return { active, items };
 }
@@ -144,6 +154,62 @@ async function setExecDevice(baseUrl, token, device, signal) {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ device: device || 'auto' }),
+    signal,
+  });
+}
+
+// 危险 HITL 操作: 逐节点 trust(全权限)开关。调用方必须先做二次确认。
+// action: 'on' | 'off'; ttlSeconds: 0=不自动回落。
+async function setTrust(baseUrl, token, device, action, ttlSeconds, conversationId, signal) {
+  const data = await apiFetch(baseUrl, '/api/enhanced/exec/trust', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      device,
+      action,
+      ttl_seconds: action === 'on' ? Math.max(0, Number(ttlSeconds) || 0) : 0,
+      conversation_id: conversationId || '',
+    }),
+    signal,
+  });
+  return (data && data.result) || data || {};
+}
+
+// 旁路追问(整段对话): blockKind/scopeId 固定 conversation。
+async function bypassAsk(baseUrl, token, params, signal) {
+  const p = params || {};
+  const data = await apiFetch(baseUrl, '/api/enhanced/bypass/ask', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      channelId: p.channelId || '',
+      conversationId: p.conversationId || '',
+      scopeId: 'conversation',
+      blockKind: 'conversation',
+      blockLabel: p.blockLabel || '整段对话',
+      blockContent: p.blockContent || '',
+      question: p.question || '',
+      history: Array.isArray(p.history) ? p.history : [],
+    }),
+    signal,
+  });
+  return { answer: (data && data.answer) || '', turns: (data && data.turns) || [] };
+}
+
+async function bypassHistory(baseUrl, token, conversationId, signal) {
+  const q = `conversationId=${encodeURIComponent(conversationId)}&scopeId=conversation`;
+  const data = await apiFetch(baseUrl, '/api/enhanced/bypass/history?' + q, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+  });
+  return (data && data.turns) || [];
+}
+
+async function bypassClear(baseUrl, token, conversationId, signal) {
+  await apiFetch(baseUrl, '/api/enhanced/bypass/clear', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ conversationId, scopeId: 'conversation' }),
     signal,
   });
 }

@@ -20,6 +20,8 @@ final class CyberStrikeAITab implements ITab {
     private final JButton validateButton = new JButton("Validate");
     private final JButton clearButton = new JButton("Clear Output");
     private final JButton stopButton = new JButton("Stop");
+    private final JButton trustButton = new JButton("Trust…");
+    private final JButton bypassButton = new JButton("旁路提问");
     private final JButton copyButton = new JButton("Copy");
     private final JButton clearAllButton = new JButton("Clear All");
     private final JLabel statusLabel = new JLabel("Not validated");
@@ -122,6 +124,11 @@ final class CyberStrikeAITab implements ITab {
 
         JPanel row2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
         row2.add(stopButton);
+        trustButton.setToolTipText("Per-node trust panel (dangerous: grants a node full permissions)");
+        bypassButton.setToolTipText("Ask a side question about the whole conversation (available once the run has a conversationId)");
+        bypassButton.setEnabled(false);
+        row2.add(trustButton);
+        row2.add(bypassButton);
         row2.add(copyButton);
         row2.add(clearButton);
         row2.add(showDebugEventsBox);
@@ -557,6 +564,21 @@ final class CyberStrikeAITab implements ITab {
             }, "CyberStrikeAI-Cancel").start();
         });
 
+        trustButton.addActionListener(e -> {
+            String token = getToken();
+            if (token == null || token.trim().isEmpty()) {
+                JOptionPane.showMessageDialog(root, "Please Validate first.", "CyberStrikeAI", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            String convId = "";
+            TestRun run = selectedRunId == null ? null : runs.get(selectedRunId);
+            if (run != null) {
+                synchronized (run) { convId = run.conversationId; }
+            }
+            TrustDialog.show(root, client, currentConfig(), token, convId);
+        });
+        bypassButton.addActionListener(e -> openBypassDialog());
+
         searchField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
             @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { applyFilter(); }
             @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { applyFilter(); }
@@ -606,6 +628,7 @@ final class CyberStrikeAITab implements ITab {
         filteredListModel.addElement(run);
 
         selectedRunId = id;
+        SwingUtilities.invokeLater(this::updateBypassButton);
         filteredList.setSelectedIndex(filteredListModel.getSize() - 1);
         progressArea.setText("");
         finalRawArea.setText("");
@@ -635,6 +658,41 @@ final class CyberStrikeAITab implements ITab {
         synchronized (run) {
             run.conversationId = conversationId == null ? "" : conversationId;
         }
+        SwingUtilities.invokeLater(this::updateBypassButton);
+    }
+
+    /** Bypass ask needs a conversationId on the selected run. */
+    private void updateBypassButton() {
+        TestRun run = selectedRunId == null ? null : runs.get(selectedRunId);
+        boolean ok = false;
+        if (run != null) {
+            synchronized (run) {
+                ok = run.conversationId != null && !run.conversationId.trim().isEmpty();
+            }
+        }
+        bypassButton.setEnabled(ok);
+    }
+
+    private void openBypassDialog() {
+        String token = getToken();
+        TestRun run = selectedRunId == null ? null : runs.get(selectedRunId);
+        if (run == null || token == null || token.trim().isEmpty()) {
+            JOptionPane.showMessageDialog(root, "Please Validate and select a run first.", "CyberStrikeAI", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        String convId;
+        String text;
+        synchronized (run) {
+            convId = run.conversationId;
+            text = run.progressBuffer.toString();
+            if (run.finalBuffer.length() > 0) {
+                text = text + "\n\n=== Final response ===\n" + run.finalBuffer;
+            } else if (run.finalResponse != null && !run.finalResponse.isEmpty()) {
+                text = text + "\n\n=== Final response ===\n" + run.finalResponse;
+            }
+        }
+        if (convId == null || convId.trim().isEmpty()) return;
+        BypassDialog.show(root, client, currentConfig(), token, SendOptionsDialog.lastChannelId(), convId, run.title, text);
     }
 
     void appendToRun(String runId, String s) {
@@ -750,6 +808,7 @@ final class CyberStrikeAITab implements ITab {
         TestRun run = runs.get(runId);
         if (run == null) return;
         selectedRunId = runId;
+        SwingUtilities.invokeLater(this::updateBypassButton);
         String progress;
         String fin;
         synchronized (run) {
